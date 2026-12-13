@@ -75,11 +75,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           aria-label={soundEnabled ? 'Mute Audio' : 'Unmute Audio'}
           className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors border border-slate-700/60"
         >
-          {soundEnabled ? (
-            <Volume2 className="w-4 h-4 text-cyan-400" />
-          ) : (
-            <VolumeX className="w-4 h-4 text-slate-500" />
-          )}
+          {soundEnabled ? <Volume2 className="w-4 h-4 text-cyan-400" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
         </button>
 
         <button

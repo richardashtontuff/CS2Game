@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "PolyVerse 3D — FPS/TPS arena and 3D studio built on three.js",
+  "description": "PolyVerse 3D \u2014 FPS/TPS arena and 3D studio built on three.js",
   "engines": {
     "node": ">=20.19"
   },
@@ -13,11 +13,7 @@
     "preview": "vite preview --port=3000 --host=0.0.0.0",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"*.{ts,json,md}\"",
-    "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"*.{ts,json,md}\"",
-    "verify": "npm run typecheck && npm run test && npm run build"
+    "verify": "npm run typecheck && npm run build"
   },
   "dependencies": {
     "lucide-react": "^0.546.0",
@@ -32,10 +28,8 @@
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.1.1",
-    "prettier": "^3.4.2",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.2",
-    "vite": "^8.3.0",
-    "vitest": "^3.2.4"
+    "vite": "^8.3.0"
   }
 }

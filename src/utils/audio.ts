@@ -18,40 +18,6 @@ class SoundManager {
     }
   }
 
-  /** Plays a short synthesized tone. Every effect is a variant of this envelope. */
-  private beep(opts: {
-    type: OscillatorType;
-    freqStart: number;
-    freqEnd: number;
-    duration: number;
-    gain: number;
-    delay?: number;
-  }) {
-    if (!this.enabled) return;
-    try {
-      this.initCtx();
-      if (!this.ctx) return;
-
-      const start = this.ctx.currentTime + (opts.delay ?? 0);
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-
-      osc.type = opts.type;
-      osc.frequency.setValueAtTime(opts.freqStart, start);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(1, opts.freqEnd), start + opts.duration);
-
-      gain.gain.setValueAtTime(opts.gain, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + opts.duration);
-
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-      osc.start(start);
-      osc.stop(start + opts.duration);
-    } catch {
-      // Audio is a nice-to-have: a blocked AudioContext must never break the game.
-    }
-  }
-
   public toggleSound(state?: boolean) {
     this.enabled = state !== undefined ? state : !this.enabled;
     return this.enabled;
@@ -62,36 +28,167 @@ class SoundManager {
   }
 
   public playShoot() {
-    this.beep({ type: 'sawtooth', freqStart: 340, freqEnd: 55, duration: 0.09, gain: 0.18 });
+    if (!this.enabled) return;
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(55, now + 0.09);
+
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.09);
+    } catch {
+      // Ignore audio errors
+    }
   }
 
   public playTargetHit() {
-    this.beep({ type: 'triangle', freqStart: 980, freqEnd: 420, duration: 0.07, gain: 0.22 });
+    if (!this.enabled) return;
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(980, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.07);
+
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.07);
+    } catch {
+      // Ignore
+    }
   }
 
   public playJump() {
-    this.beep({ type: 'sine', freqStart: 160, freqEnd: 460, duration: 0.14, gain: 0.18 });
+    if (!this.enabled) return;
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(160, this.ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(460, this.ctx.currentTime + 0.14);
+
+      gain.gain.setValueAtTime(0.18, this.ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(0.01, this.ctx.currentTime + 0.14);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc.start();
+      osc.stop(this.ctx.currentTime + 0.14);
+    } catch {
+      // Ignore
+    }
   }
 
   public playCollect() {
-    this.beep({ type: 'triangle', freqStart: 587.33, freqEnd: 880, duration: 0.25, gain: 0.2 });
+    if (!this.enabled) return;
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(587.33, now);
+      osc.frequency.setValueAtTime(880, now + 0.08);
+
+      gain.gain.setValueAtTime(0.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.25);
+    } catch {
+      // Ignore
+    }
   }
 
   public playHit() {
-    this.beep({ type: 'sawtooth', freqStart: 120, freqEnd: 40, duration: 0.2, gain: 0.28 });
+    if (!this.enabled) return;
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(120, now);
+      osc.frequency.exponentialRampToValueAtTime(40, now + 0.2);
+
+      gain.gain.setValueAtTime(0.28, now);
+      gain.gain.linearRampToValueAtTime(0.01, now + 0.2);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.2);
+    } catch {
+      // Ignore
+    }
   }
 
   public playVictory() {
-    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
-      this.beep({
-        type: 'sine',
-        freqStart: freq,
-        freqEnd: freq,
-        duration: 0.3,
-        gain: 0.25,
-        delay: i * 0.12,
+    if (!this.enabled) return;
+    try {
+      this.initCtx();
+      if (!this.ctx) return;
+
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((freq, i) => {
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime + i * 0.12;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+
+        gain.gain.setValueAtTime(0.25, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        osc.start(now);
+        osc.stop(now + 0.3);
       });
-    });
+    } catch {
+      // Ignore
+    }
   }
 }
 

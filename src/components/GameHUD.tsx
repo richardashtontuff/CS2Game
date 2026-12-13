@@ -31,6 +31,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   characterName,
 }) => {
   const [controlsCollapsed, setControlsCollapsed] = useState(false);
+  const [showHitMarker, setShowHitMarker] = useState(false);
+
+  useEffect(() => {
+    if (gameState.hitMarkerTicks <= 0) return;
+    setShowHitMarker(true);
+    const id = window.setTimeout(() => setShowHitMarker(false), 140);
+    return () => window.clearTimeout(id);
+  }, [gameState.hitMarkerTicks]);
+
   const gapPx = gameState.isAiming ? 4 : 8;
 
   return (
@@ -57,7 +66,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               style={{ transform: `translateX(${gapPx + 5}px)` }}
             />
 
-            <HitMarker ticks={gameState.hitMarkerTicks} />
+            {showHitMarker && (
+              <svg className="absolute w-8 h-8 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <line x1="4" y1="4" x2="9" y2="9" />
+                <line x1="20" y1="4" x2="15" y2="9" />
+                <line x1="4" y1="20" x2="9" y2="15" />
+                <line x1="20" y1="20" x2="15" y2="15" />
+              </svg>
+            )}
           </div>
         </div>
       )}
@@ -99,30 +115,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-cyan-400" />
             <div className="text-sm font-bold font-mono tabular-nums text-white">
-              {gameState.gemsCollected}/{gameState.totalGems}{' '}
-              <span className="text-xs font-normal text-slate-400">Gems</span>
+              {gameState.gemsCollected}/{gameState.totalGems} <span className="text-xs font-normal text-slate-400">Gems</span>
             </div>
           </div>
           <div className="h-4 w-[1px] bg-slate-700" />
           <div className="flex items-center gap-2">
             <Crosshair className="w-4 h-4 text-rose-400" />
             <div className="text-sm font-bold font-mono tabular-nums text-white">
-              {gameState.targetsDestroyed}/{gameState.totalTargets}{' '}
-              <span className="text-xs font-normal text-slate-400">Drones</span>
+              {gameState.targetsDestroyed}/{gameState.totalTargets} <span className="text-xs font-normal text-slate-400">Drones</span>
             </div>
           </div>
           <div className="h-4 w-[1px] bg-slate-700" />
           <div className="flex items-center gap-2">
-            <Zap
-              className={`w-4 h-4 ${gameState.isReloading ? 'text-amber-400 animate-pulse' : gameState.ammo <= 6 ? 'text-rose-400' : 'text-indigo-400'}`}
-            />
+            <Zap className={`w-4 h-4 ${gameState.isReloading ? 'text-amber-400 animate-pulse' : gameState.ammo <= 6 ? 'text-rose-400' : 'text-indigo-400'}`} />
             <div className="text-sm font-bold font-mono tabular-nums text-white">
               {gameState.isReloading ? (
                 <span className="text-amber-300 text-xs uppercase tracking-wider">Reloading...</span>
               ) : (
                 <>
-                  {gameState.ammo}{' '}
-                  <span className="text-xs font-normal text-slate-400">/ {gameState.maxAmmo}</span>
+                  {gameState.ammo} <span className="text-xs font-normal text-slate-400">/ {gameState.maxAmmo}</span>
                 </>
               )}
             </div>
@@ -191,9 +202,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         <div className="bg-slate-900/95 border border-slate-800 rounded-2xl shadow-2xl pointer-events-auto overflow-hidden">
           <div className="flex items-center justify-between px-4 py-2 bg-slate-800/80 border-b border-slate-700/60">
             <span className="text-xs font-semibold text-slate-300 tracking-wide">
-              {gameState.isPointerLocked
-                ? 'Cursor Locked · Pan mouse to aim'
-                : 'Click viewport to lock cursor · Run at ledges to climb'}
+              {gameState.isPointerLocked ? 'Cursor Locked · Pan mouse to aim' : 'Click viewport to lock cursor · Run at ledges to climb'}
             </span>
             <button
               onClick={() => setControlsCollapsed(!controlsCollapsed)}
@@ -247,39 +256,3 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     </>
   );
 };
-
-/**
- * The only part of the HUD that reacts to a shot.
- *
- * `hitMarkerTicks` changes on every hit; keeping the flash in this leaf means a shot
- * re-renders one 32px SVG instead of the whole HUD tree.
- */
-const HitMarker: React.FC<{ ticks: number }> = React.memo(({ ticks }) => {
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    if (ticks <= 0) return;
-    setVisible(true);
-    const id = window.setTimeout(() => setVisible(false), 140);
-    return () => window.clearTimeout(id);
-  }, [ticks]);
-
-  if (!visible) return null;
-
-  return (
-    <svg
-      className="absolute w-8 h-8 text-amber-400"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.5"
-      aria-hidden="true"
-    >
-      <line x1="4" y1="4" x2="9" y2="9" />
-      <line x1="20" y1="4" x2="15" y2="9" />
-      <line x1="4" y1="20" x2="9" y2="15" />
-      <line x1="20" y1="20" x2="15" y2="15" />
-    </svg>
-  );
-});
-HitMarker.displayName = 'HitMarker';
