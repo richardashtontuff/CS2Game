@@ -1771,7 +1771,13 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
       // Read weapon world basis after aiming & solve 2-bone LeftArm IK with steady elbow pole & forearm roll
       pivot.updateMatrixWorld(true);
-      if (guard && la && lfa && lh) {
+      // Gate the left arm on the aim weight, matching the right arm above (ikW > 0.01).
+      // This block was reading gripW (the "holding a rifle" weight, ~1 for every locomotion
+      // clip), so solveTwoBoneArmIK + alignForeArmRoll rewrote the left elbow every frame
+      // even while simply strafing with the gun lowered. That is what read as the elbow
+      // being constantly corrected. The weapon-ahead-of-chest shaping above still uses
+      // gripW, so the gun keeps its clearance while strafing; only the elbow IK is gated.
+      if (guard && la && lfa && lh && ikW > 0.01) {
         guard.getWorldPosition(_guardWorld);
         pivot.getWorldQuaternion(_ikTempQ);
         _ikMat4.makeRotationFromQuaternion(_ikTempQ);
