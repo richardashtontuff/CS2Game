@@ -303,23 +303,15 @@ function buildAkTpsAttachment(template: THREE.Object3D | null): {
   handguardMarker: THREE.Object3D;
 } {
   const pivot = new THREE.Group();
-  // Position pivot origin inside RightHand palm cleanly above the forearm sleeve.
-  // Pushed slightly further out along the palm (+X) and up (+Y) so the weapon sits clear
-  // of the forearm sleeve instead of intersecting it.
-  pivot.position.set(1.62, 2.42, 1.3);
+  // Position pivot origin inside RightHand palm cleanly above the forearm sleeve
+  pivot.position.set(1.3, 2.2, 1.3);
   pivot.quaternion.copy(DEFAULT_TPS_PIVOT_QUAT);
-  // Scale reduced from 40/54 to 34/46. The AK47 mesh measures 0.8995 x 0.2946 x 0.1102,
-  // so this yields a ~0.83 m rifle in the hand instead of ~0.98 m: the larger original
-  // oversized the gun against the 2.4 m character and drove the receiver into the torso.
-  pivot.scale.set(34, 34, 46);
+  pivot.scale.set(40, 40, 54);
 
   if (template) {
     const ak = template.clone();
-    // The mesh origin sits at the centre of the rifle (bbox -0.448..+0.451), so it must be
-    // shifted forward to put the pistol grip roughly under the palm. The previous 0.24 m
-    // offset left 0.23 m of buttstock sticking out behind the hand, into the shoulder/chest.
-    // At 34 units this is ~0.19 m forward, leaving ~0.16 m of stock behind the palm.
-    ak.position.set(0.36, 0.035, 0.01);
+    // Offset AK47 mesh so its pistol grip sits at pivot origin without rear buttstock jutting into shoulder/chest
+    ak.position.set(0.24, 0.035, 0.01);
     pivot.add(ak);
   }
 
@@ -491,10 +483,6 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const leftHandBoneRef = useRef<THREE.Bone | null>(null);
   const rightFingerBonesRef = useRef<THREE.Bone[]>([]);
   const leftFingerBonesRef = useRef<THREE.Bone[]>([]);
-  // Rest pose of every finger bone, captured on model load. The procedural curl below is
-  // an offset from the clip pose, so it must be reset each frame or it accumulates and
-  // the fingers slowly clench into the handguard.
-  const fingerRestQuatsRef = useRef<THREE.Quaternion[]>([]);
   const spine1BoneRef = useRef<THREE.Bone | null>(null);
   const spine2BoneRef = useRef<THREE.Bone | null>(null);
   const tpsMuzzleFlashRef = useRef<THREE.Mesh | null>(null);
@@ -1585,27 +1573,6 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       }
     };
 
-    /**
-     * Restores every finger bone to the pose captured when the model loaded.
-     *
-     * Called at the top of each frame's grip rig, before any procedural curl. Without it
-     * `rotateZ`/`rotateX` accumulate frame over frame and the fingers slowly close through
-     * the handguard while running.
-     */
-    const restoreFingerPose = () => {
-      const rest = fingerRestQuatsRef.current;
-      if (rest.length === 0) return;
-      let idx = 0;
-      for (const bone of rightFingerBonesRef.current) {
-        const q = rest[idx++];
-        if (q) bone.quaternion.copy(q);
-      }
-      for (const bone of leftFingerBonesRef.current) {
-        const q = rest[idx++];
-        if (q) bone.quaternion.copy(q);
-      }
-    };
-
     const applyWeaponAndGripRig = (delta: number, isGame: boolean) => {
       const char = characterGroupRef.current;
       const pivot = tpsWeaponPivotRef.current;
@@ -1624,9 +1591,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         if (pivot.parent !== holster) {
           holster.add(pivot);
         }
-        // Stowed across the back: nudged further behind the torso (-0.95 instead of -0.54
-        // local Z) so the receiver and magazine do not pass through the body mesh.
-        pivot.position.set(-9.6, -1.4, -0.95);
+        pivot.position.set(-9.6, -1.4, -0.54);
         pivot.quaternion.identity();
         ikBlendRef.current = 0;
         gripBlendRef.current = 0;
@@ -1656,20 +1621,9 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       const ikW = ikBlendRef.current;
       const gripW = gripBlendRef.current;
 
-      // Left hand only grips the handguard while aiming/firing. During locomotion the run
-      // clip owns that arm; pinning it to the weapon fought the animation and caused the
-      // hand to snap back and forth through the gun.
-      const isRunClip = /^(Run Forward|Run Backward)$/i.test(activeKey);
-      const leftGripW = isGame && isRunClip && !isAimOrFiring ? 0 : gripW;
-
       // Reset default palm mount + recoil kickback along palm up/back
       const recoilDrop = isGame ? charRecoilRef.current * 3.2 : 0;
-      // Run clips swing the right arm hard; carry the rifle a little further forward (+X)
-      // and out from the body (+Z) so the buttstock clears the chest through the whole cycle.
-      const isRunPose = isGame && /^(Run Forward|Run Backward)$/i.test(activeKey);
-      const palmForward = isRunPose ? 1.85 : 1.3;
-      const palmOut = isRunPose ? 1.62 : 1.3;
-      pivot.position.set(palmForward, 2.2 - recoilDrop, palmOut);
+      pivot.position.set(1.3, 2.2 - recoilDrop, 1.3);
 
       if (gripW <= 0.01) {
         pivot.quaternion.copy(DEFAULT_TPS_PIVOT_QUAT);
@@ -1710,11 +1664,8 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
           else _rightSide.normalize();
           _gunUp.crossVectors(_rightSide, _aimDir).normalize();
 
-          // Shoulder pocket. The torso clearance was widened slightly (0.20 -> 0.26 out
-          // from the arm, 0.43 -> 0.48 out from the spine) so the rifle body and the
-          // forearm stay clear of the chest instead of cutting into it while aiming.
           const baseFwd = _rArmPos.dot(_aimDir) + 0.42;
-          const baseRight = Math.max(_rArmPos.dot(_rightSide) + 0.26, _spine2Pos.dot(_rightSide) + 0.48);
+          const baseRight = Math.max(_rArmPos.dot(_rightSide) + 0.20, _spine2Pos.dot(_rightSide) + 0.43);
           const baseUp = _rArmPos.dot(_gunUp) - 0.14;
 
           _desiredGrip
@@ -1801,9 +1752,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
           _toGrip.copy(_gripWorld).sub(_spine2Pos);
           const curChestFwd = _toGrip.dot(_aimDir);
-          // Minimum hand distance in front of the chest while running/strafing. Raised from
-          // 0.345 so the hand and the rifle body stay clear of the torso through the swing.
-          const minChestFwd = 0.40;
+          const minChestFwd = 0.345;
           if (curChestFwd < minChestFwd) {
             _wristTarget
               .copy(_gripWorld)
@@ -1851,26 +1800,23 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
           .addScaledVector(_desiredFwd, -0.20)
           .normalize();
 
-        if (leftGripW > 0.01) {
-          solveTwoBoneArmIK(la, lfa, lh, _wristTarget, _poleHint, leftGripW);
-          alignForeArmRoll(lfa, lh, _ikDesiredQ, _xAxis, 0.65 * leftGripW);
+        solveTwoBoneArmIK(la, lfa, lh, _wristTarget, _poleHint, gripW);
+        alignForeArmRoll(lfa, lh, _ikDesiredQ, _xAxis, 0.65 * gripW);
 
-          if (lh.parent) {
-            lh.parent.getWorldQuaternion(_ikParentWorldQ);
-            _ikTempQ.copy(_ikParentWorldQ).invert().multiply(_ikDesiredQ);
-            slerpShortestLocal(lh, _ikTempQ, 0.85 * leftGripW);
-            lh.updateMatrixWorld(true);
-          }
+        if (lh.parent) {
+          lh.parent.getWorldQuaternion(_ikParentWorldQ);
+          _ikTempQ.copy(_ikParentWorldQ).invert().multiply(_ikDesiredQ);
+          slerpShortestLocal(lh, _ikTempQ, 0.85 * gripW);
+          lh.updateMatrixWorld(true);
         }
       }
 
-      // Fingers: restore the captured rest pose first, then curl only if this clip is one
-      // of the genuinely open-handed ones. `Run Forward` / `Run Backward` were missing from
-      // this list even though their right index sits 10.5 deg from the Rifle Idle grip (the
-      // same as the clips already listed), so the curl stacked on top of an already-closed
-      // hand every frame and pushed the fingers through the wooden handguard.
-      restoreFingerPose();
+      // Gently curl fingers only when open so already-curled Mixamo rifle poses don't clip through AK
       if (gripW > 0.05) {
+        // Run Forward / Run Backward added below: their right index finger already sits
+        // 10.5 deg from the Rifle Idle grip (measured), the same as the clips listed here,
+        // so the procedural curl was stacking on an already-closed hand and driving the
+        // fingers into the wooden handguard while running.
         const isAlreadyGrippingPose = /^(Rifle Idle|Rifle Aiming Idle|Idle Crouching Aiming|Gunplay|Crouched Run|Run Forward|Run Backward|Strafe Left|Strafe Right|Crouch Strafe Run Left|Crouched Strafe Run Right)$/i.test(activeKey);
         if (!isAlreadyGrippingPose) {
           for (let i = 0; i < rightFingerBonesRef.current.length; i++) {
@@ -1882,7 +1828,6 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         }
       }
     };
-
 
     const tick = () => {
       if (disposed) return;
@@ -2173,7 +2118,6 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     spine2BoneRef.current = spine2Bone;
     rightFingerBonesRef.current = rightFingers;
     leftFingerBonesRef.current = leftFingers;
-    fingerRestQuatsRef.current = [...rightFingers, ...leftFingers].map((b) => b.quaternion.clone());
     tpsMuzzleFlashRef.current = null;
     tpsWeaponPivotRef.current = null;
     tpsBackHolsterRef.current = null;
@@ -2181,9 +2125,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     if (spine2Bone) {
       const holster = new THREE.Group();
       holster.name = 'TpsBackHolster';
-      // Pulled further off the spine (-16.5 instead of -14.2) so the stowed rifle lies
-      // clear of the back during the climb/holster transition instead of sinking into it.
-      holster.position.set(0.5, 2.0, -16.5);
+      holster.position.set(0.5, 2.0, -14.2);
       holster.rotation.set(0, 0, -0.78);
       (spine2Bone as THREE.Bone).add(holster);
       tpsBackHolsterRef.current = holster;
