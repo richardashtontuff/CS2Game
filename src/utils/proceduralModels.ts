@@ -40,6 +40,18 @@ export const lightingPresets: LightingPreset[] = [
   },
 ];
 
+/** Counts rendered triangles so the inspector never reports a stale hard-coded number. */
+function countPolygons(root: THREE.Object3D): number {
+  let total = 0;
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const g = mesh.geometry;
+    total += g.index ? g.index.count / 3 : (g.attributes.position?.count ?? 0) / 3;
+  });
+  return Math.round(total);
+}
+
 function preserveOriginalMaterials(group: THREE.Group) {
   group.traverse((child) => {
     if ((child as THREE.Mesh).isMesh) {
@@ -101,7 +113,11 @@ export function createProceduralRobotModel(): ModelAsset {
   group.add(rightLeg);
 
   const coreGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.08, 16);
-  const coreMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x22d3ee, emissiveIntensity: 0.8 });
+  const coreMat = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    emissive: 0x22d3ee,
+    emissiveIntensity: 0.8,
+  });
   const core = new THREE.Mesh(coreGeo, coreMat);
   core.rotation.x = Math.PI / 2;
   core.position.set(0, 1.38, 0.36);
@@ -109,9 +125,12 @@ export function createProceduralRobotModel(): ModelAsset {
 
   preserveOriginalMaterials(group);
 
+  // A clip must target a named node: a bare '.position' track on a Group of meshes
+  // binds to nothing and never plays. Torso is the only animated part of the hover.
+  torso.name = 'RobotTorso';
   const times = [0, 1, 2];
-  const values = [0, 0, 0, 0, 0.08, 0, 0, 0, 0];
-  const positionKF = new THREE.VectorKeyframeTrack('.position', times, values);
+  const values = [0, 1.35, 0, 0, 1.43, 0, 0, 1.35, 0];
+  const positionKF = new THREE.VectorKeyframeTrack('RobotTorso.position', times, values);
   const clip = new THREE.AnimationClip('IdleHover', 2, [positionKF]);
 
   return {
@@ -121,8 +140,8 @@ export function createProceduralRobotModel(): ModelAsset {
     type: 'procedural',
     object: group,
     animations: [clip],
-    polygonCount: 1420,
-    meshCount: 9,
+    polygonCount: countPolygons(group),
+    meshCount: group.children.length,
     boneCount: 0,
     fileSize: 'Built-in',
   };
@@ -151,7 +170,11 @@ export function createSciFiFighterModel(): ModelAsset {
   group.add(canopy);
 
   const engineGeo = new THREE.CylinderGeometry(0.26, 0.26, 0.35, 16);
-  const engineMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xf43f5e, emissiveIntensity: 1.0 });
+  const engineMat = new THREE.MeshStandardMaterial({
+    color: 0xf43f5e,
+    emissive: 0xf43f5e,
+    emissiveIntensity: 1.0,
+  });
   const engine = new THREE.Mesh(engineGeo, engineMat);
   engine.rotation.x = Math.PI / 2;
   engine.position.set(0, 0.9, -1.2);
@@ -166,8 +189,8 @@ export function createSciFiFighterModel(): ModelAsset {
     type: 'procedural',
     object: group,
     animations: [],
-    polygonCount: 980,
-    meshCount: 4,
+    polygonCount: countPolygons(group),
+    meshCount: group.children.length,
     boneCount: 0,
     fileSize: 'Built-in',
   };

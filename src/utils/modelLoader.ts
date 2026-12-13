@@ -1,44 +1,54 @@
 import * as THREE from 'three';
-import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { ModelAsset } from '../types';
 
-const TARGET_MODEL_HEIGHT = 2.4;
+/** Normalized character height in metres, and the value every rig constant assumes. */
+export const TARGET_MODEL_HEIGHT = 2.4;
+
+/** Hip height of the raw Mixamo rig (metres*100) after FBX import. */
+const RIG_HIP_HEIGHT = 44.5;
+
+/** Kicks in only for genuinely large meshes so small props stay exact. */
+const BOUNDS_SAMPLE_LIMIT = 50_000;
 
 /**
- * Strips horizontal X/Z root motion from hip/root position tracks so Mixamo/FBX
- * clips play cleanly in-place, and fixes Jump/Climbing vertical hip alignment.
+ * Rewrites clip tracks so Mixamo/FBX clips play cleanly in-place, and fixes vertical
+ * hip alignment for Jump and Climbing.
+ *
+ * All clips are retargeted onto the canonical `Rig` hip yaw so crossfades no longer
+ * swing the body and the rifle through each other. The offsets are measured from the
+ * clip data at runtime rather than being hard-coded per clip.
  */
-function normalizeClipTracks(clip: THREE.AnimationClip): THREE.AnimationClip {
+export function normalizeClipTracks(
+  clip: THREE.AnimationClip,
+  referenceHipsQuat?: THREE.Quaternion
+): THREE.AnimationClip {
   let working = clip.clone();
 
-  // For Jump.fbx: trim away the 0.6s crouch windup and 1.1s post-land recovery
-  // so Spacebar immediately plays the takeoff -> apex -> landing arc (~0.90s).
+  // Jump.fbx: trim the 0.6s crouch windup and 1.1s post-land recovery
+  // so Spacebar plays the takeoff -> apex -> landing arc (~0.90s).
   if (working.name === 'Jump' && working.duration > 2.0) {
     working = THREE.AnimationUtils.subclip(working, 'Jump', 18, 45, 30);
   }
 
   working.tracks = working.tracks.map((track) => {
     if (track.name.endsWith('.position') && /hips|root/i.test(track.name) && track.values.length >= 3) {
-      const baseY = 44.5;
       const newValues = new Float32Array(track.values.length);
-
       for (let i = 0; i < track.values.length; i += 3) {
         newValues[i] = 0;
         newValues[i + 2] = 0;
-
         let yVal = track.values[i + 1];
         if (working.name === 'Jump') {
           yVal = Math.max(43.5, Math.min(58, yVal));
         } else if (working.name === 'Climbing') {
-          yVal = baseY + (yVal - 60) * 0.14;
+          yVal = RIG_HIP_HEIGHT + (yVal - 60) * 0.14;
         } else if (working.name === 'Idle Crouching Aiming') {
           yVal += 3.55;
         }
         newValues[i + 1] = yVal;
       }
-
       const nextTrack = track.clone();
       nextTrack.values = newValues;
       return nextTrack;
@@ -46,14 +56,57 @@ function normalizeClipTracks(clip: THREE.AnimationClip): THREE.AnimationClip {
     return track;
   });
 
+  if (referenceHipsQuat && working.name !== 'Jump') {
+    retargetHipsYaw(working, referenceHipsQuat);
+  }
+
   return working;
 }
 
 /**
- * Computes an accurate world-space bounding box that respects current SkinnedMesh
- * bone transforms (unlike THREE.Box3.setFromObject, which measures unskinned bind pose).
+ * Re-targets a clip's hips yaw onto the reference pose.
+ *
+ * Mixamo clips are authored independently: the hip yaw at t=0 differs by up to 59°
+ * between `Rifle Idle` and `Gunplay`. A 0.16 s crossfade between two such poses
+ * rotates the whole torso (and the rifle parented to `RightHand`) through the body.
+ * Removing the yaw difference once, at load time, keeps every clip facing the same
+ * way and makes short fades safe.
  */
-function computeSkinnedBoundingBox(root: THREE.Object3D): THREE.Box3 {
+export function retargetHipsYaw(clip: THREE.AnimationClip, referenceHipsQuat: THREE.Quaternion): void {
+  const track = clip.tracks.find((t) => /hips.*\.quaternion$/i.test(t.name));
+  if (!track || track.values.length < 4) return;
+
+  const exportQ = track.values;
+  const first = new THREE.Quaternion(exportQ[0], exportQ[1], exportQ[2], exportQ[3]);
+  if (first.lengthSq() < 1e-8) return;
+
+  // Yaw about Y that takes the clip's start orientation onto the reference yaw.
+  const delta = yawOnly(referenceHipsQuat).multiply(yawOnly(first).invert());
+
+  const q = new THREE.Quaternion();
+  for (let i = 0; i < exportQ.length; i += 4) {
+    q.set(exportQ[i], exportQ[i + 1], exportQ[i + 2], exportQ[i + 3]).premultiply(delta);
+    exportQ[i] = q.x;
+    exportQ[i + 1] = q.y;
+    exportQ[i + 2] = q.z;
+    exportQ[i + 3] = q.w;
+  }
+}
+
+/** Extracts only the yaw component of a quaternion. */
+export function yawOnly(q: THREE.Quaternion): THREE.Quaternion {
+  const e = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+  return new THREE.Quaternion().setFromEuler(new THREE.Euler(0, e.y, 0, 'YXZ'));
+}
+
+/**
+ * Computes a world-space bounding box that respects the current SkinnedMesh bone
+ * transforms (unlike THREE.Box3.setFromObject, which measures the unskinned bind pose).
+ *
+ * Large meshes are sampled: for a 1.3M-vertex prop the exact pass costs seconds on the
+ * main thread, and the sampled box is within a fraction of a centimetre.
+ */
+export function computeSkinnedBoundingBox(root: THREE.Object3D): THREE.Box3 {
   root.updateMatrixWorld(true);
   const box = new THREE.Box3();
   const vertex = new THREE.Vector3();
@@ -65,7 +118,8 @@ function computeSkinnedBoundingBox(root: THREE.Object3D): THREE.Box3 {
       hasSkinnedMesh = true;
       skinned.skeleton?.update();
       const posAttr = skinned.geometry.attributes.position;
-      for (let i = 0; i < posAttr.count; i++) {
+      const stride = Math.max(1, Math.floor(posAttr.count / BOUNDS_SAMPLE_LIMIT));
+      for (let i = 0; i < posAttr.count; i += stride) {
         vertex.fromBufferAttribute(posAttr, i);
         skinned.applyBoneTransform(i, vertex);
         vertex.applyMatrix4(skinned.matrixWorld);
@@ -82,13 +136,10 @@ function computeSkinnedBoundingBox(root: THREE.Object3D): THREE.Box3 {
 
 /**
  * Derives two aligned climbing subclips from the raw Climbing clip:
- * 1) ClimbLoop (wall ascent cycle, frames 10..48)
- * 2) ClimbMantle (hanging off ledge -> grab -> swing over onto top, frames 50..115)
- *    with end pose aligned to standing Hips=(0, 44.5, 0) so the character starts
- *    hanging outside & below the ledge and finishes standing cleanly on top.
+ * 1) ClimbLoop (wall ascent cycle)
+ * 2) ClimbMantle (hang -> grab -> swing over onto the top)
  */
-function createClimbingSubclips(rawClimbClip: THREE.AnimationClip): THREE.AnimationClip[] {
-  // Phase 1: Vertical wall climb loop (frames 12..46)
+export function createClimbingSubclips(rawClimbClip: THREE.AnimationClip): THREE.AnimationClip[] {
   const climbLoop = THREE.AnimationUtils.subclip(rawClimbClip, 'ClimbLoop', 12, 46, 30);
   climbLoop.tracks = climbLoop.tracks.map((track) => {
     if (track.name.endsWith('.position') && /hips|root/i.test(track.name) && track.values.length >= 3) {
@@ -96,7 +147,7 @@ function createClimbingSubclips(rawClimbClip: THREE.AnimationClip): THREE.Animat
       const newValues = new Float32Array(track.values.length);
       for (let i = 0; i < track.values.length; i += 3) {
         newValues[i] = 0;
-        newValues[i + 1] = 44.5 + (track.values[i + 1] - firstY) * 0.25;
+        newValues[i + 1] = RIG_HIP_HEIGHT + (track.values[i + 1] - firstY) * 0.25;
         newValues[i + 2] = 0;
       }
       const next = track.clone();
@@ -106,10 +157,7 @@ function createClimbingSubclips(rawClimbClip: THREE.AnimationClip): THREE.Animat
     return track;
   });
 
-  // Phase 2: Ledge hang -> grab -> swing over onto ledge top (frames 48..115, t=1.60s..3.83s).
-  // At t=3.83s, raw feet are at Y≈126 and Z≈15. Subtracting 122 from Y puts the crouched feet
-  // flush at Idle ankle height (~0.16m) on top of the ledge, while at t=2.25s the hands sit
-  // squarely on top of the ledge lip (~0.08m inside) when topXZ is inset 0.55m.
+  // Phase 2: hang -> grab -> swing over. Ends with feet flush on the ledge top.
   const climbMantle = THREE.AnimationUtils.subclip(rawClimbClip, 'ClimbMantle', 48, 115, 30);
   climbMantle.tracks = climbMantle.tracks.map((track) => {
     if (track.name.endsWith('.position') && /hips|root/i.test(track.name) && track.values.length >= 3) {
@@ -132,7 +180,7 @@ function createClimbingSubclips(rawClimbClip: THREE.AnimationClip): THREE.Animat
 }
 
 /**
- * Computes geometry stats and preserves original materials on meshes.
+ * Measures geometry stats, enables shadows, and preserves the original materials.
  */
 function analyzeAndPrepareObject(root: THREE.Object3D): {
   polygonCount: number;
@@ -149,9 +197,14 @@ function analyzeAndPrepareObject(root: THREE.Object3D): {
     }
     if ((child as THREE.Mesh).isMesh) {
       meshCount++;
-      const mesh = child as THREE.Mesh;
+      const mesh = child as THREE.Mesh & { isSkinnedMesh?: boolean };
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      // A skinned mesh posed far from its bind pose can be culled at the screen edge
+      // because the bounding sphere is computed once. Disable culling for skinned meshes.
+      if (mesh.isSkinnedMesh) {
+        mesh.frustumCulled = false;
+      }
 
       if (mesh.geometry) {
         if (mesh.geometry.index) {
@@ -177,8 +230,8 @@ function analyzeAndPrepareObject(root: THREE.Object3D): {
 }
 
 /**
- * Normalizes a loaded 3D object into a wrapper Group scaled to ~2.4 units tall
- * with its bottom-center resting flush at y = 0.
+ * Normalizes a loaded 3D object into a wrapper Group scaled to ~2.4 units tall with
+ * its bottom-centre resting flush at y = 0.
  */
 export function buildNormalizedAsset(
   id: string,
@@ -188,21 +241,26 @@ export function buildNormalizedAsset(
   rawAnimations: THREE.AnimationClip[],
   options?: { sourceLabel?: string; fileSize?: string }
 ): ModelAsset {
+  // Measure the canonical hip yaw once so every clip can be retargeted onto it.
+  const referenceHipsQuat = measureReferenceHipsYaw(rawAnimations);
+
   const animations: THREE.AnimationClip[] = [];
   for (const clip of rawAnimations || []) {
     if (clip.name === 'Climbing' && clip.duration > 3.0) {
-      animations.push(normalizeClipTracks(clip));
-      animations.push(...createClimbingSubclips(clip));
+      const normalized = normalizeClipTracks(clip, referenceHipsQuat);
+      animations.push(normalized);
+      animations.push(...createClimbingSubclips(normalized));
     } else {
-      animations.push(normalizeClipTracks(clip));
+      animations.push(normalizeClipTracks(clip, referenceHipsQuat));
     }
   }
 
-  // Use Idle, Rifle Idle, or first clip at t=0.01 to measure true posed/skinned upright box
+  // Measure the upright box in an idle pose (never the bind/T-pose).
   const measureClip =
-    animations.find((c) => c.name === 'Idle') ||
     animations.find((c) => c.name === 'Rifle Idle') ||
+    animations.find((c) => c.name === 'Idle') ||
     animations[0];
+
   let tempMixer: THREE.AnimationMixer | null = null;
   if (measureClip) {
     tempMixer = new THREE.AnimationMixer(rawObject);
@@ -214,7 +272,9 @@ export function buildNormalizedAsset(
   const box = computeSkinnedBoundingBox(rawObject);
   if (tempMixer) {
     tempMixer.stopAllAction();
+    tempMixer.uncacheRoot(rawObject);
   }
+
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
   box.getSize(size);
@@ -225,11 +285,7 @@ export function buildNormalizedAsset(
 
   const normalizedWrapper = new THREE.Group();
   rawObject.scale.multiplyScalar(scaleFactor);
-  rawObject.position.set(
-    -center.x * scaleFactor,
-    -box.min.y * scaleFactor,
-    -center.z * scaleFactor
-  );
+  rawObject.position.set(-center.x * scaleFactor, -box.min.y * scaleFactor, -center.z * scaleFactor);
   normalizedWrapper.add(rawObject);
 
   const stats = analyzeAndPrepareObject(normalizedWrapper);
@@ -248,8 +304,21 @@ export function buildNormalizedAsset(
   };
 }
 
+/** Reads the hip yaw from `Rifle Idle` (the canonical rifle stance) or the first clip. */
+function measureReferenceHipsYaw(clips: THREE.AnimationClip[]): THREE.Quaternion | undefined {
+  const reference =
+    clips.find((c) => c.name === 'Rifle Idle') || clips.find((c) => c.name === 'Idle') || clips[0];
+  if (!reference) return undefined;
+  const track = reference.tracks.find((t) => /hips.*\.quaternion$/i.test(t.name));
+  if (!track || track.values.length < 4) return undefined;
+  const q = new THREE.Quaternion(track.values[0], track.values[1], track.values[2], track.values[3]);
+  return q.lengthSq() < 1e-8 ? undefined : yawOnly(q);
+}
+
 /**
  * Safely clones any ModelAsset object, preserving SkinnedMesh skeleton bindings.
+ * Uses the SkeletonUtils namespace form so the clone is never mistaken for the
+ * skeleton-sharing `Object3D.clone()`.
  */
 export function cloneModelObject(object: THREE.Object3D): THREE.Object3D {
   let hasSkinned = false;
@@ -258,7 +327,7 @@ export function cloneModelObject(object: THREE.Object3D): THREE.Object3D {
       hasSkinned = true;
     }
   });
-  const cloned = hasSkinned ? cloneSkinned(object) : object.clone();
+  const cloned = hasSkinned ? SkeletonUtils.clone(object) : object.clone();
 
   const origMaterials: Array<THREE.Material | THREE.Material[] | undefined> = [];
   object.traverse((c) => {
@@ -279,7 +348,45 @@ export function cloneModelObject(object: THREE.Object3D): THREE.Object3D {
   return cloned;
 }
 
-export function loadModelFromUrl(
+/**
+ * Releases geometry, materials and textures for a subtree.
+ *
+ * IMPORTANT: `SkeletonUtils.clone` / `Object3D.clone` *share* geometry and material
+ * instances with the source object. Disposing a clone therefore destroys the GPU
+ * buffers of the `ModelAsset` it came from, and re-selecting that model in the studio
+ * would render nothing. Only pass objects this canvas created itself (arena props,
+ * particles, weapon clones) — never an object cloned from `ModelAsset.object`.
+ *
+ * @param disposeGeometry also free geometry; set false when geometry may be shared.
+ * @param disposeSharedTextures also free the textures referenced by the materials.
+ */
+export function disposeObject(
+  root: THREE.Object3D,
+  {
+    disposeGeometry = true,
+    disposeSharedTextures = true,
+  }: { disposeGeometry?: boolean; disposeSharedTextures?: boolean } = {}
+): void {
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (disposeGeometry) mesh.geometry?.dispose();
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      if (!material) continue;
+      if (disposeSharedTextures) {
+        for (const value of Object.values(material)) {
+          if ((value as THREE.Texture | undefined)?.isTexture) {
+            (value as THREE.Texture).dispose();
+          }
+        }
+      }
+      material.dispose();
+    }
+  });
+}
+
+export async function loadModelFromUrl(
   url: string,
   fileName: string,
   options?: {
@@ -291,69 +398,35 @@ export function loadModelFromUrl(
 ): Promise<ModelAsset> {
   const lower = fileName.toLowerCase();
   const id = options?.id || `model_${Date.now()}`;
+  const onProgress = (xhr: ProgressEvent<EventTarget>) => {
+    if (xhr.total > 0) options?.onProgress?.(Math.round((xhr.loaded / xhr.total) * 100));
+  };
 
-  return new Promise((resolve, reject) => {
-    const handleProgress = (xhr: ProgressEvent<EventTarget>) => {
-      if (xhr.total > 0 && options?.onProgress) {
-        options.onProgress(Math.round((xhr.loaded / xhr.total) * 100));
-      }
-    };
+  if (lower.endsWith('.fbx')) {
+    const object = await new FBXLoader().loadAsync(url, onProgress);
+    return buildNormalizedAsset(id, fileName, 'fbx', object, object.animations || [], options);
+  }
 
-    if (lower.endsWith('.fbx')) {
-      const loader = new FBXLoader();
-      loader.load(
-        url,
-        (object) => {
-          resolve(
-            buildNormalizedAsset(id, fileName, 'fbx', object, object.animations || [], {
-              sourceLabel: options?.sourceLabel,
-              fileSize: options?.fileSize,
-            })
-          );
-        },
-        handleProgress,
-        reject
-      );
-    } else if (lower.endsWith('.glb') || lower.endsWith('.gltf')) {
-      const loader = new GLTFLoader();
-      loader.load(
-        url,
-        (gltf) => {
-          resolve(
-            buildNormalizedAsset(
-              id,
-              fileName,
-              lower.endsWith('.glb') ? 'glb' : 'gltf',
-              gltf.scene,
-              gltf.animations || [],
-              {
-                sourceLabel: options?.sourceLabel,
-                fileSize: options?.fileSize,
-              }
-            )
-          );
-        },
-        handleProgress,
-        reject
-      );
-    } else {
-      reject(new Error('Unsupported format. Please use .fbx, .glb, or .gltf.'));
-    }
-  });
+  if (lower.endsWith('.glb') || lower.endsWith('.gltf')) {
+    const gltf = await new GLTFLoader().loadAsync(url, onProgress);
+    return buildNormalizedAsset(
+      id,
+      fileName,
+      lower.endsWith('.glb') ? 'glb' : 'gltf',
+      gltf.scene,
+      gltf.animations || [],
+      options
+    );
+  }
+
+  throw new Error('Unsupported format. Please use .fbx, .glb, or .gltf.');
 }
 
-export async function loadChunkedFbxFromUrls(
-  partUrls: string[],
-  fileName: string,
-  options?: {
-    id?: string;
-    sourceLabel?: string;
-    fileSize?: string;
-    baseClipName?: string;
-    extraClips?: Array<{ url: string; name: string }>;
-    onProgress?: (pct: number) => void;
-  }
-): Promise<ModelAsset> {
+/** Assembles a byte range fetched as several chunks. */
+async function fetchChunks(
+  partUrls: readonly string[],
+  onProgress?: (pct: number) => void
+): Promise<ArrayBuffer> {
   const buffers: Uint8Array[] = [];
   let totalBytes = 0;
 
@@ -362,11 +435,10 @@ export async function loadChunkedFbxFromUrls(
     if (!res.ok) {
       throw new Error(`Failed to fetch model chunk ${i + 1}/${partUrls.length} (${res.status})`);
     }
-    const ab = await res.arrayBuffer();
-    const u8 = new Uint8Array(ab);
+    const u8 = new Uint8Array(await res.arrayBuffer());
     buffers.push(u8);
     totalBytes += u8.byteLength;
-    options?.onProgress?.(Math.round(((i + 1) / partUrls.length) * 80));
+    onProgress?.(Math.round(((i + 1) / partUrls.length) * 80));
   }
 
   const merged = new Uint8Array(totalBytes);
@@ -375,26 +447,66 @@ export async function loadChunkedFbxFromUrls(
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return merged.buffer;
+}
 
-  const loader = new FBXLoader();
-  const object = loader.parse(merged.buffer, '/models/');
+export interface ClipLoadFailure {
+  name: string;
+  url: string;
+  reason: string;
+}
+
+export async function loadChunkedFbxFromUrls(
+  partUrls: readonly string[],
+  fileName: string,
+  options?: {
+    id?: string;
+    sourceLabel?: string;
+    fileSize?: string;
+    baseClipName?: string;
+    extraClips?: ReadonlyArray<{ url: string; name: string }>;
+    onProgress?: (pct: number) => void;
+    /** Receives every extra clip that failed to load instead of dropping it silently. */
+    onClipFailures?: (failures: ClipLoadFailure[]) => void;
+  }
+): Promise<ModelAsset> {
+  const buffer = await fetchChunks(partUrls, options?.onProgress);
+  const object = new FBXLoader().parse(buffer, '/models/');
 
   const allClips: THREE.AnimationClip[] = [...(object.animations || [])];
   if (allClips[0] && options?.baseClipName) {
     allClips[0].name = options.baseClipName;
   }
 
-  if (options?.extraClips && options.extraClips.length > 0) {
+  if (options?.extraClips?.length) {
+    const failures: ClipLoadFailure[] = [];
     const extraLoaded = await Promise.all(
       options.extraClips.map(async (item) => {
-        const res = await fetch(item.url);
-        if (!res.ok) return null;
-        const json = await res.json();
-        const clip = THREE.AnimationClip.parse(json);
-        clip.name = item.name;
-        return clip;
+        try {
+          const res = await fetch(item.url);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const json = await res.json();
+          const clip = THREE.AnimationClip.parse(json);
+          clip.name = item.name;
+          return clip;
+        } catch (error) {
+          failures.push({
+            name: item.name,
+            url: item.url,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          return null;
+        }
       })
     );
+
+    if (failures.length > 0) {
+      // A missing clip silently removes a locomotion state, which reads as "the game
+      // is broken" with no console trace. Surface it to the caller and the console.
+      console.error('[modelLoader] Failed to load animation clips:', failures);
+      options?.onClipFailures?.(failures);
+    }
+
     for (const clip of extraLoaded) {
       if (clip) allClips.push(clip);
     }
@@ -402,46 +514,16 @@ export async function loadChunkedFbxFromUrls(
 
   options?.onProgress?.(100);
 
-  return buildNormalizedAsset(
-    options?.id || `model_${Date.now()}`,
-    fileName,
-    'fbx',
-    object,
-    allClips,
-    {
-      sourceLabel: options?.sourceLabel,
-      fileSize: options?.fileSize,
-    }
-  );
+  return buildNormalizedAsset(options?.id || `model_${Date.now()}`, fileName, 'fbx', object, allClips, {
+    sourceLabel: options?.sourceLabel,
+    fileSize: options?.fileSize,
+  });
 }
 
-/**
- * Fetches and reassembles a multi-part binary FBX prop (such as AK47.fbx)
- * without normalizing its real-world meter scale or orientation.
- */
-export async function loadChunkedRawObject(partUrls: string[]): Promise<THREE.Object3D> {
-  const buffers: Uint8Array[] = [];
-  let totalBytes = 0;
-
-  for (let i = 0; i < partUrls.length; i++) {
-    const res = await fetch(partUrls[i]);
-    if (!res.ok) {
-      throw new Error(`Failed to fetch prop chunk ${i + 1}/${partUrls.length} (${res.status})`);
-    }
-    const u8 = new Uint8Array(await res.arrayBuffer());
-    buffers.push(u8);
-    totalBytes += u8.byteLength;
-  }
-
-  const merged = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of buffers) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  const loader = new FBXLoader();
-  const object = loader.parse(merged.buffer, '/models/');
+/** Fetches and reassembles a multi-part binary FBX prop without normalizing its scale. */
+export async function loadChunkedRawObject(partUrls: readonly string[]): Promise<THREE.Object3D> {
+  const buffer = await fetchChunks(partUrls);
+  const object = new FBXLoader().parse(buffer, '/models/');
   object.traverse((child) => {
     if ((child as THREE.Mesh).isMesh) {
       child.castShadow = true;
@@ -450,4 +532,3 @@ export async function loadChunkedRawObject(partUrls: string[]): Promise<THREE.Ob
   });
   return object;
 }
-

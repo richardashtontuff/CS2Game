@@ -56,9 +56,7 @@ export const ModelInspector: React.FC<ModelInspectorProps> = ({
             <Box className="w-4 h-4 text-indigo-400" />
             <span>3D Asset Library</span>
           </label>
-          <span className="text-xs text-indigo-300 font-mono">
-            {currentModel.type.toUpperCase()}
-          </span>
+          <span className="text-xs text-indigo-300 font-mono">{currentModel.type.toUpperCase()}</span>
         </div>
         <div className="space-y-2">
           {availableModels.map((m) => (
@@ -78,9 +76,7 @@ export const ModelInspector: React.FC<ModelInspectorProps> = ({
                 </span>
               </div>
               {m.sourceLabel && (
-                <div className="text-[11px] text-cyan-400/90 mt-0.5 truncate">
-                  {m.sourceLabel}
-                </div>
+                <div className="text-[11px] text-cyan-400/90 mt-0.5 truncate">{m.sourceLabel}</div>
               )}
             </button>
           ))}
@@ -96,11 +92,15 @@ export const ModelInspector: React.FC<ModelInspectorProps> = ({
         <div className="grid grid-cols-3 gap-2 text-xs">
           <div className="bg-slate-900/70 p-2.5 rounded-xl border border-slate-800">
             <div className="text-slate-400 text-[10px]">Meshes</div>
-            <div className="text-white font-bold text-sm mt-0.5 font-mono tabular-nums">{currentModel.meshCount}</div>
+            <div className="text-white font-bold text-sm mt-0.5 font-mono tabular-nums">
+              {currentModel.meshCount}
+            </div>
           </div>
           <div className="bg-slate-900/70 p-2.5 rounded-xl border border-slate-800">
             <div className="text-slate-400 text-[10px]">Bones</div>
-            <div className="text-white font-bold text-sm mt-0.5 font-mono tabular-nums">{currentModel.boneCount ?? 0}</div>
+            <div className="text-white font-bold text-sm mt-0.5 font-mono tabular-nums">
+              {currentModel.boneCount ?? 0}
+            </div>
           </div>
           <div className="bg-slate-900/70 p-2.5 rounded-xl border border-slate-800">
             <div className="text-slate-400 text-[10px]">Polys</div>
