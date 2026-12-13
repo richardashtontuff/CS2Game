@@ -726,9 +726,10 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         fireCooldownRef.current > 0 ||
         reloadTimerRef.current > 0 ||
         isWeaponHolsteredRef.current ||
-        // No firing while running. Keyed on the run clips rather than raw movement input so
-        // that strafing (which you did not ask to block) still fires.
-        /^(Run Forward|Run Backward|Crouched Run)$/i.test(activeClipKeyRef.current) ||
+        // No firing mid-air. `isJumpingRef` is the same flag the Jump clip and the aerial
+        // physics read, so it covers the whole arc from takeoff to landing, including a
+        // jump that was started from a run.
+        isJumpingRef.current ||
         (mantleRef.current.active && mantleRef.current.phase !== 'reequip')
       ) {
         return;
