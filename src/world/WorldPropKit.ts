@@ -953,3 +953,120 @@ export function createFallenLog(opts: { length: number; radius: number; rng: () 
 
   return g;
 }
+
+/* ------------------------------------------------------------------ *
+ * Site debris and infrastructure
+ * ------------------------------------------------------------------ */
+
+/**
+ * Scattered ground debris — offcut boards, bark chunks and rocks.
+ *
+ * The reference stills are full of this: the log yard in particular has broken boards,
+ * bark slabs and splintered offcuts everywhere. Uniform ground reads as unfinished; a
+ * scatter of small irregular forms at varying angles is what makes a yard look worked in.
+ * Everything is merged into one geometry to keep the draw call count sane.
+ */
+export function createDebrisScatter(opts: {
+  count: number;
+  radius: number;
+  center: [number, number];
+  rng: () => number;
+}): THREE.Group {
+  const { count, radius, center, rng } = opts;
+  const g = new THREE.Group();
+
+  const boardGeo = new THREE.BoxGeometry(1, 0.045, 0.16);
+  const chunkGeo = new THREE.DodecahedronGeometry(0.16, 0);
+  const plankMat = getMaterial('wood_planks');
+  const barkMat = getMaterial('bark_pine');
+
+  for (let i = 0; i < count; i++) {
+    const a = rng() * Math.PI * 2;
+    const d = Math.pow(rng(), 0.6) * radius;
+    const x = center[0] + Math.cos(a) * d;
+    const z = center[1] + Math.sin(a) * d;
+
+    if (rng() > 0.45) {
+      // Offcut board
+      const len = 0.4 + rng() * 1.6;
+      const m = new THREE.Mesh(boardGeo, plankMat);
+      m.scale.set(len, 1, 0.7 + rng() * 0.9);
+      m.position.set(x, 0.03 + rng() * 0.02, z);
+      m.rotation.y = rng() * Math.PI * 2;
+      m.rotation.z = (rng() - 0.5) * 0.06;
+      m.castShadow = true;
+      m.receiveShadow = true;
+      g.add(m);
+    } else {
+      // Bark chunk / stone
+      const m = new THREE.Mesh(chunkGeo, barkMat);
+      const sc = 0.4 + rng() * 1.5;
+      m.scale.set(sc, sc * (0.4 + rng() * 0.4), sc * (0.7 + rng() * 0.6));
+      m.position.set(x, 0.06 * sc, z);
+      m.rotation.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      g.add(m);
+    }
+  }
+  return g;
+}
+
+/**
+ * Timber utility pole with crossarm and sagging wires.
+ *
+ * Visible along the approach road in the aerial reference — they break the skyline and
+ * give the road a sense of following an established route rather than being painted on.
+ */
+export function createUtilityPole(opts: { height: number; rng: () => number }): THREE.Group {
+  const { height } = opts;
+  const g = new THREE.Group();
+  const wood = getMaterial('bark_pine');
+  const metal = plainMaterials.darkMetal();
+
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.19, height, 8), wood);
+  pole.position.y = height / 2;
+  pole.castShadow = true;
+  g.add(pole);
+
+  // Crossarm
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.11, 0.11), wood);
+  arm.position.y = height - 0.55;
+  arm.castShadow = true;
+  g.add(arm);
+
+  // Insulators
+  for (const sx of [-0.8, 0, 0.8]) {
+    const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.14, 6), metal);
+    ins.position.set(sx, height - 0.44, 0);
+    g.add(ins);
+  }
+
+  // Transformer can on some poles
+  if (opts.rng() > 0.55) {
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.7, 10), metal);
+    can.position.set(0.28, height - 1.35, 0);
+    can.castShadow = true;
+    g.add(can);
+  }
+
+  return g;
+}
+
+/** Sagging catenary wire between two world-space points. */
+export function createWireSpan(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  sag = 0.5
+): THREE.Line {
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 16; i++) {
+    const t = i / 16;
+    const p = new THREE.Vector3().lerpVectors(a, b, t);
+    // Parabolic sag
+    p.y -= Math.sin(t * Math.PI) * sag;
+    pts.push(p);
+  }
+  const mat = new THREE.LineBasicMaterial({ color: 0x1e1e1e, transparent: true, opacity: 0.85 });
+  return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat);
+}

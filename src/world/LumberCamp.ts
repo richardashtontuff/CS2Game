@@ -1,11 +1,16 @@
 import * as THREE from 'three';
 import { getMaterial } from './MaterialLibrary';
+import { createFoliageClump } from './Vegetation';
+import { applyDetailNormal } from './DetailNormal';
 import { createTextureMarkers, MarkerHandle, SurfaceSlot } from './TexturePlaceholders';
 import {
   createBarrel,
   createBoulder,
   createCabin,
   createConifer,
+  createDebrisScatter,
+  createUtilityPole,
+  createWireSpan,
   createFallenLog,
   createJerseyBarrier,
   createLogStack,
@@ -17,7 +22,6 @@ import {
   createShed,
   createTarpedCrate,
   createTruck,
-  createUndergrowthClump,
   createWatchtower,
   seeded,
 } from './WorldPropKit';
@@ -84,7 +88,13 @@ export function buildLumberCamp(opts: CampOptions = {}): CampResult {
     }
     uv.needsUpdate = true;
   }
-  const ground = new THREE.Mesh(groundGeo, getMaterial('mud_ground'));
+  // The ground is the one surface the player stands on and looks at hard, so it gets its
+  // own material instance with a detail normal blended in. Sharing the slot material here
+  // would impose the same extra sampler on every mud surface in the scene.
+  const groundMat = getMaterial('mud_ground').clone();
+  groundMat.name = 'ground-mud-detail';
+  applyDetailNormal(groundMat, 28, 0.6);
+  const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.02;
   ground.receiveShadow = true;
@@ -419,6 +429,33 @@ export function buildLumberCamp(opts: CampOptions = {}): CampResult {
     new THREE.Vector3(13, 0.9, 37)
   ), 'Sandbag barricades');
 
+  /* ---------------- Site detail ---------------- */
+
+  // Debris scatters: heaviest in the log yard, lighter around the compound and road.
+  root.add(createDebrisScatter({ count: 120, radius: 14, center: [-26, -20], rng }));
+  root.add(createDebrisScatter({ count: 60, radius: 10, center: [0, 0], rng }));
+  root.add(createDebrisScatter({ count: 45, radius: 9, center: [-6, 40], rng }));
+  root.add(createDebrisScatter({ count: 35, radius: 8, center: [22, -22], rng }));
+
+  // Utility poles marching down the approach road, wired together.
+  const polePts: THREE.Vector3[] = [];
+  const polePath: Array<[number, number]> = [[-2, 12], [-3, 22], [-5, 32], [-7, 42], [-9, 52]];
+  for (const [px, pz] of polePath) {
+    const h = 7.5 + rng() * 1.2;
+    const pole = createUtilityPole({ height: h, rng });
+    pole.position.set(px, 0, pz);
+    pole.rotation.y = (rng() - 0.5) * 0.2;
+    root.add(pole);
+    polePts.push(new THREE.Vector3(px, h - 0.45, pz));
+  }
+  for (let i = 0; i < polePts.length - 1; i++) {
+    for (const off of [-0.8, 0, 0.8]) {
+      const a = polePts[i].clone(); a.x += off;
+      const b = polePts[i + 1].clone(); b.x += off;
+      root.add(createWireSpan(a, b, 0.55 + rng() * 0.2));
+    }
+  }
+
   /* ---------------- Forest fringe ---------------- */
 
   const forest = new THREE.Group();
@@ -476,16 +513,30 @@ export function buildLumberCamp(opts: CampOptions = {}): CampResult {
     new THREE.Vector3(22, 3, 22)
   ), 'Boulders / outcrops');
 
-  // Undergrowth clumps
+  // Undergrowth: real alpha-cutout fern / grass clusters instead of coloured planes.
+  // Denser and smaller near the play area, sparser and larger further out, which reads as
+  // natural falloff rather than a uniform scatter.
   const undergrowth = new THREE.Group();
-  for (let i = 0; i < 150; i++) {
+  undergrowth.name = 'undergrowth';
+  for (let i = 0; i < 260; i++) {
     const a = rng() * Math.PI * 2;
-    const dist = playRadius + 1 + rng() * 40;
+    const near = rng() > 0.45;
+    const dist = near
+      ? playRadius + 0.5 + rng() * 16
+      : playRadius + 16 + rng() * 34;
     const x = Math.cos(a) * dist;
     const z = Math.sin(a) * dist;
-    const clump = createUndergrowthClump({ size: 0.7 + rng() * 1.1, rng });
+
+    // Keep clear of the roads and the pond
+    if (Math.abs(x) < 4 && z > 18 && z < 50) continue;
+    if (Math.hypot(x - 34, z - 24) < 12) continue;
+
+    const clump = createFoliageClump({
+      size: near ? 0.55 + rng() * 0.75 : 0.9 + rng() * 1.2,
+      rng,
+    });
     clump.position.set(x, 0, z);
-    clump.rotation.y = rng() * Math.PI;
+    clump.rotation.y = rng() * Math.PI * 2;
     undergrowth.add(clump);
   }
   root.add(undergrowth);

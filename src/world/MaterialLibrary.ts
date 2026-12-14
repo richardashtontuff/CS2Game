@@ -520,6 +520,9 @@ function buildMaterial(
     metalness: opts.metalness ?? 0.02,
     side: opts.side ?? THREE.FrontSide,
   });
+  // Give every slot a sane default normal strength. Untextured, this is a no-op; once an
+  // authored normal map lands it immediately reads as relief rather than flat.
+  mat.normalScale = new THREE.Vector2(1, 1);
   // Mark this material as a placeholder target so the texture pipeline can find it.
   mat.userData.textureSlot = slot;
   mat.name = `slot:${slot}`;
