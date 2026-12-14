@@ -5,6 +5,9 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { AppMode, CameraPerspective, ModelAsset, LightingPreset, GameState } from '../types';
 import { soundManager } from '../utils/audio';
 import { cloneModelObject, loadChunkedRawObject, loadModelFromUrl } from '../utils/modelLoader';
+import { buildLumberCamp } from '../world/LumberCamp';
+import { createAtmosphere, ATMOSPHERE_PRESETS } from '../world/Atmosphere';
+import { loadAuthoredTextures } from '../world/TextureLoader';
 
 interface ThreeCanvasProps {
   mode: AppMode;
@@ -554,6 +557,8 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
   // Arena entities
   const arenaGroupRef = useRef<THREE.Group | null>(null);
+  const campRef = useRef<ReturnType<typeof buildLumberCamp> | null>(null);
+  const atmosphereRef = useRef<ReturnType<typeof createAtmosphere> | null>(null);
   const solidCollidersRef = useRef<THREE.Object3D[]>([]);
   const gemsRef = useRef<THREE.Mesh[]>([]);
   const cratesRef = useRef<CrateBounds[]>([]);
@@ -627,32 +632,22 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       // Ignore if PMREM fails
     }
 
-    // Lighting Rig
-    const ambientLight = new THREE.AmbientLight(currentLighting.keyColor, currentLighting.ambientIntensity);
-    scene.add(ambientLight);
-    ambientLightRef.current = ambientLight;
+    // ---- Atmosphere ------------------------------------------------------
+    // Replaces the flat three-light rig with a hemisphere-dominant overcast stack that
+    // matches the reference stills: soft sky light, a low grazing key, tight shadow
+    // frustum around the player, warm practicals in the fog, and volumetric shafts.
+    const atmosphere = createAtmosphere(scene, {
+      preset: ATMOSPHERE_PRESETS.overcast,
+      enableShadows: !isSoftwareGl,
+    });
+    atmosphereRef.current = atmosphere;
 
-    const keyLight = new THREE.DirectionalLight(currentLighting.keyColor, 2.2);
-    keyLight.position.set(14, 24, 16);
-    keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.set(2048, 2048);
-    keyLight.shadow.camera.left = -35;
-    keyLight.shadow.camera.right = 35;
-    keyLight.shadow.camera.top = 35;
-    keyLight.shadow.camera.bottom = -35;
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.02;
-    scene.add(keyLight);
-    keyLightRef.current = keyLight;
-
-    const fillLight = new THREE.DirectionalLight(currentLighting.fillColor, 1.0);
-    fillLight.position.set(-14, 10, -14);
-    scene.add(fillLight);
-    fillLightRef.current = fillLight;
-
-    const hemiLight = new THREE.HemisphereLight(currentLighting.keyColor, currentLighting.groundColor, 0.85);
-    scene.add(hemiLight);
-    hemiLightRef.current = hemiLight;
+    // These refs are still used by the lighting-preset effect, so point them at the new
+    // rig rather than leaving them null (otherwise preset switches silently do nothing).
+    ambientLightRef.current = atmosphere.ambient;
+    keyLightRef.current = atmosphere.key;
+    fillLightRef.current = atmosphere.fill;
+    hemiLightRef.current = atmosphere.hemi;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
@@ -668,17 +663,21 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     gridHelper.position.y = 0.005;
     scene.add(gridHelper);
 
-    const floorGeo = new THREE.PlaneGeometry(180, 180);
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x0b1120,
-      roughness: 0.85,
-      metalness: 0.15,
+    // ---- Lumber camp world -------------------------------------------------
+    // The old placeholder was a single flat 180x180 plane. It is replaced by the authored
+    // camp, which supplies its own ground plane, roads, structures and forest fringe.
+    // Kept in a dedicated group so the whole world can be toggled or disposed together.
+    const camp = buildLumberCamp({
+      playRadius: 22,
+      worldRadius: 90,
+      showTextureMarkers: false,
     });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = 0;
-    floor.receiveShadow = true;
-    scene.add(floor);
+    scene.add(camp.root);
+    campRef.current = camp;
+
+    // Non-blocking: swap any authored textures that exist in public/textures/ onto their
+    // shared materials. Slots without files keep their procedural placeholder.
+    void loadAuthoredTextures();
 
     const arenaGroup = new THREE.Group();
     scene.add(arenaGroup);
@@ -1887,6 +1886,10 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
           applyWeaponAndGripRig(delta, true);
         }
       }
+
+      // Atmosphere needs elapsed time + the player position to keep the shadow frustum
+      // tight around whatever the camera is looking at.
+      atmosphereRef.current?.update(clockRef.current.getElapsedTime(), camera.position);
 
       renderer.render(scene, camera);
 
