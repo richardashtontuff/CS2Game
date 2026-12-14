@@ -249,6 +249,40 @@ export function createAtmosphere(
   }
   group.add(godRayGroup);
 
+  /* --- Sky dome: vertical gradient sphere so the horizon is atmosphere, not a flat
+   *     background colour. Regenerated when the preset changes. --- */
+  const skyCanvas = document.createElement('canvas');
+  skyCanvas.width = 4;
+  skyCanvas.height = 256;
+  const skyTex = new THREE.CanvasTexture(skyCanvas);
+  skyTex.colorSpace = THREE.SRGBColorSpace;
+  const skyMat = new THREE.MeshBasicMaterial({
+    map: skyTex,
+    side: THREE.BackSide,
+    fog: false,
+    depthWrite: false,
+  });
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(480, 24, 12), skyMat);
+  skyDome.renderOrder = -10;
+  skyDome.name = 'sky-dome';
+  group.add(skyDome);
+
+  const paintSky = (skyColor: number, groundColor: number) => {
+    const ctx = skyCanvas.getContext('2d')!;
+    const top = new THREE.Color(skyColor).multiplyScalar(0.82);
+    const mid = new THREE.Color(skyColor);
+    const hor = new THREE.Color(skyColor).lerp(new THREE.Color(groundColor), 0.35);
+    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, `#${top.getHexString()}`);
+    g.addColorStop(0.45, `#${mid.getHexString()}`);
+    g.addColorStop(0.62, `#${hor.getHexString()}`);
+    g.addColorStop(1, `#${hor.getHexString()}`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 4, 256);
+    skyTex.needsUpdate = true;
+  };
+  paintSky(preset0.skyColor, preset0.groundColor);
+
   /* --- Preset application --- */
   const applyPreset = (p: AtmospherePreset) => {
     ambient.color.set(p.skyColor);
@@ -278,6 +312,7 @@ export function createAtmosphere(
     if (scene.background instanceof THREE.Color) {
       scene.background.set(p.skyColor);
     }
+    paintSky(p.skyColor, p.groundColor);
   };
   applyPreset(preset0);
 
@@ -326,6 +361,9 @@ export function createAtmosphere(
 
   const dispose = () => {
     rayMat.dispose();
+    skyMat.dispose();
+    skyTex.dispose();
+    skyDome.geometry.dispose();
     godRayGroup.traverse((o) => {
       const m = o as THREE.Mesh;
       if ((m as unknown as { isMesh?: boolean }).isMesh) m.geometry.dispose();

@@ -610,26 +610,47 @@ export function disposeMaterialLibrary() {
 }
 
 /** Simple untextured materials for small hardware where a texture would be wasted. */
+/**
+ * Shared plain (untextured) materials.
+ *
+ * These used to construct a fresh material on every call, which meant every rope, hinge
+ * and bucket in the camp was its own shader program instance — over a hundred single-use
+ * materials. They are now cached singletons: same look, one material each.
+ */
+const _plainCache = new Map<string, THREE.MeshStandardMaterial>();
+function plain(key: string, make: () => THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  let m = _plainCache.get(key);
+  if (!m) {
+    m = make();
+    _plainCache.set(key, m);
+  }
+  return m;
+}
+
 export const plainMaterials = {
   rustyMetal: () =>
-    new THREE.MeshStandardMaterial({ color: 0x5d4a38, roughness: 0.72, metalness: 0.55 }),
+    plain('rustyMetal', () => new THREE.MeshStandardMaterial({ color: 0x5d4a38, roughness: 0.72, metalness: 0.55 })),
   darkMetal: () =>
-    new THREE.MeshStandardMaterial({ color: 0x2a2b2c, roughness: 0.5, metalness: 0.8 }),
+    plain('darkMetal', () => new THREE.MeshStandardMaterial({ color: 0x2a2b2c, roughness: 0.5, metalness: 0.8 })),
   rope: () =>
-    new THREE.MeshStandardMaterial({ color: 0x6b5a3c, roughness: 1 }),
+    plain('rope', () => new THREE.MeshStandardMaterial({ color: 0x6b5a3c, roughness: 1 })),
   lanternGlow: () =>
-    new THREE.MeshStandardMaterial({
-      color: 0xffcf87,
-      emissive: 0xffa53a,
-      emissiveIntensity: 3.2,
-      roughness: 0.4,
-    }),
+    plain('lanternGlow', () =>
+      new THREE.MeshStandardMaterial({
+        color: 0xffcf87,
+        emissive: 0xffa53a,
+        emissiveIntensity: 3.2,
+        roughness: 0.4,
+      })
+    ),
   water: () =>
-    new THREE.MeshStandardMaterial({
-      color: 0x2b3a34,
-      roughness: 0.14,
-      metalness: 0.62,
-      transparent: true,
-      opacity: 0.86,
-    }),
+    plain('water', () =>
+      new THREE.MeshStandardMaterial({
+        color: 0x2b3a34,
+        roughness: 0.14,
+        metalness: 0.62,
+        transparent: true,
+        opacity: 0.86,
+      })
+    ),
 };

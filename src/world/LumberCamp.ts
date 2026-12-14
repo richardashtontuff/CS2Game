@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { getMaterial } from './MaterialLibrary';
-import { createFoliageClump } from './Vegetation';
+import { getMaterial, plainMaterials } from './MaterialLibrary';
+import { createFoliageClump, createVegetationField, VEG_CELL, FieldInstance } from './Vegetation';
+import { createForest, createTreeGroup, TreeInstance } from './Forest';
 import { applyDetailNormal } from './DetailNormal';
 import { createTextureMarkers, MarkerHandle, SurfaceSlot } from './TexturePlaceholders';
 import {
@@ -13,6 +14,7 @@ import {
   createWireSpan,
   createFallenLog,
   createJerseyBarrier,
+  createLog,
   createLogStack,
   createLoggingCrane,
   createPalisadeSegment,
@@ -24,6 +26,12 @@ import {
   createTarpedStack,
   createTruck,
   createWatchtower,
+  createContactShadow,
+  createSawdustPile,
+  createStumpField,
+  createReedField,
+  createPuddle,
+  createDirtPatch,
   seeded,
 } from './WorldPropKit';
 
@@ -219,6 +227,39 @@ export function buildLumberCamp(opts: CampOptions = {}): CampResult {
   pondGroup.add(bank);
   root.add(pondGroup);
 
+  // Lily pads scattered on the surface
+  const lilyMat = new THREE.MeshStandardMaterial({ color: 0x3d5a2e, roughness: 0.8, side: THREE.DoubleSide });
+  for (let i = 0; i < 16; i++) {
+    const a = rng() * Math.PI * 2;
+    const d = Math.sqrt(rng()) * 8.5;
+    const pad = new THREE.Mesh(new THREE.CircleGeometry(0.14 + rng() * 0.16, 7), lilyMat);
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.set(34 + Math.cos(a) * d, 0.032, 24 + Math.sin(a) * d);
+    pad.rotation.z = rng() * Math.PI * 2;
+    pondGroup.add(pad);
+  }
+
+  // Half-sunk log at the pond edge
+  const sunkLog = createLog({ length: 5.2, radius: 0.24, rng });
+  sunkLog.position.set(29, 0.02, 28);
+  sunkLog.rotation.y = 0.7;
+  pondGroup.add(sunkLog);
+
+  // Reed ring around the bank
+  const reedSpots: Array<{ x: number; z: number; h: number; rot: number }> = [];
+  for (let i = 0; i < 110; i++) {
+    const a = rng() * Math.PI * 2;
+    const d = 10.4 + rng() * 2.4;
+    reedSpots.push({
+      x: 34 + Math.cos(a) * d,
+      z: 24 + Math.sin(a) * d,
+      h: 1.0 + rng() * 0.9,
+      rot: rng() * Math.PI * 2,
+    });
+  }
+  const reeds = createReedField({ spots: reedSpots });
+  if (reeds) pondGroup.add(reeds);
+
   // Plank footbridges over the pond (two, as in the reference)
   for (const [bx, bz, rot] of [[30, 20, 0.5], [38, 29, 0.42]] as const) {
     const bridge = new THREE.Group();
@@ -228,6 +269,20 @@ export function buildLumberCamp(opts: CampOptions = {}): CampResult {
       plank.rotation.y = (rng() - 0.5) * 0.05;
       plank.castShadow = true;
       bridge.add(plank);
+    }
+    // Rope handrails on posts
+    const railMat = plainMaterials.rope();
+    for (const sx of [-0.7, 0.7]) {
+      for (let i = 0; i < 3; i++) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.85, 6), getMaterial('bark_pine'));
+        post.position.set(sx, 0.55, (i - 1) * 1.4);
+        post.castShadow = true;
+        bridge.add(post);
+      }
+      const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 3.0, 5), railMat);
+      rope.rotation.x = Math.PI / 2;
+      rope.position.set(sx, 0.95, 0);
+      bridge.add(rope);
     }
     bridge.position.set(bx, 0, bz);
     bridge.rotation.y = rot;
@@ -312,6 +367,9 @@ export function buildLumberCamp(opts: CampOptions = {}): CampResult {
     stack.position.set(spec.x, 0, spec.z);
     stack.rotation.y = (rng() - 0.5) * 0.18;
     logYard.add(stack);
+    const dust = createSawdustPile(spec.length * 0.42);
+    dust.position.set(spec.x, 0, spec.z);
+    logYard.add(dust);
   }
 
   registerMarker('log_endgrain', new THREE.Box3(
@@ -493,11 +551,12 @@ export function buildLumberCamp(opts: CampOptions = {}): CampResult {
 
   /* ---------------- Forest fringe ---------------- */
 
-  const forest = new THREE.Group();
-  forest.name = 'forest';
-
-  // Dense conifer wall outside the play area, thinning with distance to fake depth
-  const treeCount = 340;
+  // Instanced conifer forest: branch-based archetypes (pine / spruce) with painted
+  // needle cards, built once and instanced — the whole wall of trees is a dozen draw
+  // calls instead of thousands of meshes. Near trees get full branch detail, far trees
+  // get merged cone layers.
+  const treeList: TreeInstance[] = [];
+  const treeCount = 520;
   for (let i = 0; i < treeCount; i++) {
     const a = rng() * Math.PI * 2;
     const dist = playRadius + 4 + Math.pow(rng(), 0.6) * (worldRadius - playRadius);
@@ -511,21 +570,56 @@ export function buildLumberCamp(opts: CampOptions = {}): CampResult {
     if (Math.hypot(x - 24, z + 24) < 14) continue;
     if (Math.hypot(x + 30, z - 26) < 13) continue;
 
-    const near = dist < playRadius + 22;
-    const tree = createConifer({
-      height: 12 + rng() * 12,
-      lod: near ? 'near' : dist < playRadius + 45 ? 'mid' : 'far',
-      rng,
+    treeList.push({
+      x,
+      z,
+      height: 12 + rng() * 13,
+      kind: rng() > 0.45 ? 'pine' : 'spruce',
+      rot: rng() * Math.PI * 2,
+      width: 0.85 + rng() * 0.3,
+      lod: dist < playRadius + 22 ? 'near' : 'far',
+      tint: 0.85 + rng() * 0.3,
     });
-    tree.position.set(x, 0, z);
-    tree.rotation.y = rng() * Math.PI * 2;
-    forest.add(tree);
   }
-  root.add(forest);
+
+  // Saplings filling the understorey — young pines at a fraction of full height
+  for (let i = 0; i < 90; i++) {
+    const a = rng() * Math.PI * 2;
+    const dist = playRadius + 1.5 + rng() * 30;
+    const x = Math.cos(a) * dist;
+    const z = Math.sin(a) * dist;
+    if (Math.abs(x) < 5 && z > 20 && z < 50) continue;
+    if (Math.hypot(x - 34, z - 24) < 13) continue;
+    if (Math.hypot(x + 26, z + 20) < 16) continue;
+    if (Math.hypot(x - 24, z + 24) < 12) continue;
+    if (Math.hypot(x + 30, z - 26) < 11) continue;
+    treeList.push({
+      x,
+      z,
+      height: 1.6 + rng() * 2.6,
+      kind: 'young',
+      rot: rng() * Math.PI * 2,
+      width: 0.8 + rng() * 0.4,
+      lod: 'near',
+      tint: 0.9 + rng() * 0.25,
+    });
+  }
+
+  root.add(createForest(treeList));
+
+  // Hero pines framing the compound — full detail, individually placed
+  for (const [hx, hz, hh] of [[-12.5, 7.5, 22], [13.5, -5.5, 20], [-7.5, -13.5, 24], [15, 11, 19]] as const) {
+    const hero = createTreeGroup('pine', hh, rng() * Math.PI * 2);
+    hero.position.set(hx, 0, hz);
+    root.add(hero);
+    const cs = createContactShadow(hh * 0.32, 0.4);
+    cs.position.set(hx, 0.006, hz);
+    root.add(cs);
+  }
 
   // Boulder outcrops
   const rocks = new THREE.Group();
-  for (let i = 0; i < 46; i++) {
+  for (let i = 0; i < 62; i++) {
     const a = rng() * Math.PI * 2;
     const dist = playRadius + rng() * 34;
     const x = Math.cos(a) * dist;
@@ -548,33 +642,218 @@ export function buildLumberCamp(opts: CampOptions = {}): CampResult {
     new THREE.Vector3(22, 3, 22)
   ), 'Boulders / outcrops');
 
-  // Undergrowth: real alpha-cutout fern / grass clusters instead of coloured planes.
-  // Denser and smaller near the play area, sparser and larger further out, which reads as
-  // natural falloff rather than a uniform scatter.
+  // Ground vegetation: instanced fields of alpha-cutout plants. Thousands of tufts cost
+  // one draw call per species — this is what makes the forest floor read as a living
+  // surface instead of bare mud. Placement keeps clear of the ring road, spurs and pond.
+  const onRoad = (x: number, z: number) => {
+    const d = Math.hypot(x, z);
+    if (Math.abs(d - 24) < 4.2) return true; // ring road
+    if (Math.abs(x) < 4 && z > 16 && z < 52) return true; // south spur
+    if (Math.abs(z - 12) < 3.4 && x > 22 && x < 50) return true; // east spur
+    if (Math.abs(x + 24) < 3.6 && z > 14 && z < 44) return true; // north-west spur
+    return false;
+  };
+  const inPond = (x: number, z: number) => Math.hypot(x - 34, z - 24) < 13;
+  const inYard = (x: number, z: number) => Math.hypot(x + 26, z + 20) < 15;
+  const inCabin = (x: number, z: number) => Math.hypot(x + 30, z - 26) < 10;
+  const inRuin = (x: number, z: number) => Math.hypot(x - 24, z + 24) < 11;
+
+  const scatter = (
+    count: number,
+    minDist: number,
+    maxDist: number,
+    sizeFn: () => number,
+    avoid: (x: number, z: number) => boolean
+  ): FieldInstance[] => {
+    const out: FieldInstance[] = [];
+    let guard = count * 12;
+    while (out.length < count && guard-- > 0) {
+      const a = rng() * Math.PI * 2;
+      const dist = minDist + rng() * (maxDist - minDist);
+      const x = Math.cos(a) * dist;
+      const z = Math.sin(a) * dist;
+      if (avoid(x, z)) continue;
+      out.push({ x, z, size: sizeFn(), rot: rng() * Math.PI * 2, tint: 0.8 + rng() * 0.35 });
+    }
+    return out;
+  };
+
+  const vegAvoid = (x: number, z: number) => onRoad(x, z) || inPond(x, z) || inYard(x, z) || inCabin(x, z) || inRuin(x, z);
+
+  const fields: Array<{ cell: number; flat?: boolean; inst: FieldInstance[] }> = [
+    // Grass everywhere, densest near the clearing edge
+    { cell: VEG_CELL.GRASS, inst: scatter(2400, playRadius + 0.3, worldRadius * 0.92, () => 0.35 + rng() * 0.5, vegAvoid) },
+    { cell: VEG_CELL.DRY_GRASS, inst: scatter(520, playRadius + 1, worldRadius * 0.85, () => 0.4 + rng() * 0.5, vegAvoid) },
+    // Ferns on the shaded forest floor
+    { cell: VEG_CELL.FERN, inst: scatter(560, playRadius + 2, worldRadius * 0.8, () => 0.5 + rng() * 0.6, vegAvoid) },
+    { cell: VEG_CELL.FERN_ALT, inst: scatter(300, playRadius + 2, worldRadius * 0.8, () => 0.45 + rng() * 0.5, vegAvoid) },
+    { cell: VEG_CELL.DEAD_FERN, inst: scatter(220, playRadius + 2, worldRadius * 0.75, () => 0.45 + rng() * 0.5, vegAvoid) },
+    { cell: VEG_CELL.BROADLEAF, inst: scatter(320, playRadius + 0.5, worldRadius * 0.8, () => 0.4 + rng() * 0.5, vegAvoid) },
+    { cell: VEG_CELL.BUSH, inst: scatter(150, playRadius + 3, worldRadius * 0.75, () => 0.8 + rng() * 0.9, vegAvoid) },
+    // Leaf litter under the trees (flat decals)
+    { cell: VEG_CELL.LITTER, flat: true, inst: scatter(380, playRadius + 1, worldRadius * 0.8, () => 1.0 + rng() * 1.3, vegAvoid) },
+  ];
+
+  const vegGroup = new THREE.Group();
+  vegGroup.name = 'vegetation-field';
+  for (const f of fields) {
+    const mesh = createVegetationField({ instances: f.inst, cell: f.cell, flat: f.flat });
+    if (mesh) vegGroup.add(mesh);
+  }
+  root.add(vegGroup);
+
+  // Ground clutter inside the clearing: wood chips around the yard, scattered stones and
+  // sparse weeds between the buildings. All instanced — a few draw calls for thousands of
+  // pieces. This is the micro-detail that keeps the open ground from reading as bare mud.
+  {
+    const chipGeo = new THREE.BoxGeometry(0.14, 0.03, 0.07);
+    const chipMat = new THREE.MeshStandardMaterial({ color: 0x9a7a52, roughness: 1 });
+    const chips = new THREE.InstancedMesh(chipGeo, chipMat, 850);
+    const mtx = new THREE.Matrix4();
+    const quat = new THREE.Quaternion();
+    const pos = new THREE.Vector3();
+    const scl = new THREE.Vector3();
+    const eul = new THREE.Euler();
+    let placed = 0;
+    let guard = 8500;
+    while (placed < 850 && guard-- > 0) {
+      const a = rng() * Math.PI * 2;
+      const dist = rng() * 30;
+      const x = Math.cos(a) * dist;
+      const z = Math.sin(a) * dist;
+      if (inPond(x, z) || inCabin(x, z) || inRuin(x, z)) continue;
+      // Densest around the log yard and sawmill, thinning outward
+      const yardBias = Math.hypot(x + 26, z + 20) < 18 ? 0.55 : 1;
+      if (rng() > yardBias) continue;
+      pos.set(x, 0.02, z);
+      eul.set((rng() - 0.5) * 0.4, rng() * Math.PI * 2, (rng() - 0.5) * 0.4);
+      quat.setFromEuler(eul);
+      const sc = 0.5 + rng() * 1.1;
+      scl.set(sc, 1, sc);
+      mtx.compose(pos, quat, scl);
+      chips.setMatrixAt(placed++, mtx);
+    }
+    chips.count = placed;
+    chips.instanceMatrix.needsUpdate = true;
+    chips.receiveShadow = true;
+    root.add(chips);
+
+    // Stones: small rocks flattened into the ground
+    const stoneGeo = new THREE.DodecahedronGeometry(0.12, 0);
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x76736a, roughness: 1, flatShading: true });
+    const stones = new THREE.InstancedMesh(stoneGeo, stoneMat, 700);
+    placed = 0;
+    guard = 7000;
+    while (placed < 700 && guard-- > 0) {
+      const a = rng() * Math.PI * 2;
+      const dist = 3 + rng() * (worldRadius * 0.9);
+      const x = Math.cos(a) * dist;
+      const z = Math.sin(a) * dist;
+      if (inPond(x, z)) continue;
+      pos.set(x, 0.02 + rng() * 0.03, z);
+      eul.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
+      quat.setFromEuler(eul);
+      const sc = 0.35 + rng() * 1.3;
+      scl.set(sc, sc * (0.5 + rng() * 0.4), sc);
+      mtx.compose(pos, quat, scl);
+      stones.setMatrixAt(placed++, mtx);
+    }
+    stones.count = placed;
+    stones.instanceMatrix.needsUpdate = true;
+    stones.castShadow = true;
+    stones.receiveShadow = true;
+    root.add(stones);
+
+    // Sparse weeds between the buildings — the clearing is worked ground, not a lawn
+    const weedAvoid = (x: number, z: number) =>
+      onRoad(x, z) || inPond(x, z) || inYard(x, z) || inCabin(x, z) || inRuin(x, z) ||
+      Math.hypot(x, z) > playRadius - 0.5; // only inside the clearing
+    const weeds = createVegetationField({
+      instances: scatter(650, 2, playRadius - 0.5, () => 0.22 + rng() * 0.3, weedAvoid),
+      cell: VEG_CELL.GRASS,
+    });
+    if (weeds) root.add(weeds);
+  }
+
+  // Individual clumps near the play area for close-up variety (random atlas cells)
   const undergrowth = new THREE.Group();
   undergrowth.name = 'undergrowth';
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 70; i++) {
     const a = rng() * Math.PI * 2;
-    const near = rng() > 0.45;
-    const dist = near
-      ? playRadius + 0.5 + rng() * 16
-      : playRadius + 16 + rng() * 34;
+    const dist = playRadius + 0.5 + rng() * 13;
     const x = Math.cos(a) * dist;
     const z = Math.sin(a) * dist;
-
-    // Keep clear of the roads and the pond
-    if (Math.abs(x) < 4 && z > 18 && z < 50) continue;
-    if (Math.hypot(x - 34, z - 24) < 12) continue;
-
-    const clump = createFoliageClump({
-      size: near ? 0.55 + rng() * 0.75 : 0.9 + rng() * 1.2,
-      rng,
-    });
+    if (onRoad(x, z) || inPond(x, z)) continue;
+    const clump = createFoliageClump({ size: 0.45 + rng() * 0.65, rng });
     clump.position.set(x, 0, z);
     clump.rotation.y = rng() * Math.PI * 2;
     undergrowth.add(clump);
   }
   root.add(undergrowth);
+
+  // Tree stumps: the signature of a worked forest
+  const stumpSpots: Array<{ x: number; z: number; r: number; h: number; rot: number }> = [];
+  {
+    let guard = 600;
+    while (stumpSpots.length < 46 && guard-- > 0) {
+      const a = rng() * Math.PI * 2;
+      const dist = playRadius + 1 + rng() * 38;
+      const x = Math.cos(a) * dist;
+      const z = Math.sin(a) * dist;
+      if (vegAvoid(x, z)) continue;
+      stumpSpots.push({ x, z, r: 0.22 + rng() * 0.3, h: 0.28 + rng() * 0.45, rot: rng() * Math.PI * 2 });
+    }
+  }
+  const stumps = createStumpField({ spots: stumpSpots });
+  if (stumps) root.add(stumps);
+
+  // Puddles on the roads and in the yard — still water catching the sky
+  for (const [px, pz, ps] of [
+    [-8, 21, 1.4], [10, 22, 1.1], [22, 2, 1.6], [-22, -6, 1.2], [-3, 36, 1.3],
+    [-24, -16, 1.8], [4, -18, 1.0], [30, 12, 1.2], [-14, 44, 1.5], [16, -20, 0.9],
+  ] as const) {
+    const puddle = createPuddle(ps);
+    puddle.position.set(px, 0.014, pz);
+    puddle.rotation.z = rng() * Math.PI * 2;
+    root.add(puddle);
+  }
+
+  // Bare-soil decals: worn ground around the yard, the camp clearing and the road
+  // shoulders. Two tones — general soil and darker churned mud.
+  for (let i = 0; i < 34; i++) {
+    const a = rng() * Math.PI * 2;
+    const dist = rng() * (playRadius + 8);
+    const x = Math.cos(a) * dist;
+    const z = Math.sin(a) * dist;
+    if (inPond(x, z)) continue;
+    const patch = createDirtPatch(2.4 + rng() * 3.4, rng() > 0.7 ? 1 : 0);
+    patch.position.set(x, 0.011 + i * 0.00004, z);
+    patch.rotation.z = rng() * Math.PI * 2;
+    root.add(patch);
+  }
+  // Churned mud along the log-yard approach and the pond landing
+  for (const [mx, mz] of [[-26, -20], [-20, -14], [30, 27], [8, 33]] as const) {
+    for (let i = 0; i < 3; i++) {
+      const patch = createDirtPatch(2.6 + rng() * 2.6, 1);
+      patch.position.set(mx + (rng() - 0.5) * 6, 0.012 + i * 0.00004, mz + (rng() - 0.5) * 6);
+      patch.rotation.z = rng() * Math.PI * 2;
+      root.add(patch);
+    }
+  }
+
+  // Contact shadows under the hero props — grounds them where the shadow map cannot reach
+  const contactSpots: Array<[number, number, number, number]> = [
+    // [x, z, size, opacity]
+    [0, 0, 8, 0.5], [-30, 26, 10, 0.5], [24, -24, 10, 0.45], [-5.2, -4.2, 5, 0.45],
+    [5.4, -5.0, 6, 0.45], [-6, 40, 6, 0.45], [-2.5, 44, 6, 0.45], [-9, 36, 6, 0.45],
+    [2, 38, 6, 0.45], [-26, -20, 7, 0.4], [8, 33, 11, 0.4], [-4, 30.5, 8, 0.4],
+    [-14, -14, 7, 0.4], [4.5, -13, 7, 0.4], [-20, -27, 7, 0.4],
+  ];
+  for (const [cx, cz, cs, co] of contactSpots) {
+    const shadow = createContactShadow(cs, co);
+    shadow.position.set(cx, 0.006, cz);
+    root.add(shadow);
+  }
 
   /* ---------------- Distance haze / backdrop ridge ---------------- */
 

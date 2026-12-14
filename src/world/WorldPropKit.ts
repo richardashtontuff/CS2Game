@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getMaterial, plainMaterials } from './MaterialLibrary';
+import { createTreeGroup } from './Forest';
 
 /**
  * World prop kit.
@@ -80,12 +81,12 @@ export function seeded(seed: number) {
  * ------------------------------------------------------------------ */
 
 /**
- * Layered conifer.
+ * Conifer (single-tree version).
  *
- * Reference trees are tall Norway spruce/pine with a bare lower trunk and a dense
- * conical crown. Built from a tapered trunk plus stacked cone "skirts", which reads far
- * better than a single cone and still costs only a handful of draw calls per tree.
- * Nearby trees are full detail; distant ones get fewer skirts.
+ * Delegates to the branch-based archetype in `Forest.ts`: long bare trunk, whorls of
+ * drooping branches and painted needle cards, instead of the old flat cone layers. The
+ * `lod` parameter is retained for call-site compatibility — the instanced forest in
+ * `createForest` handles LOD selection; individual trees always get full detail.
  */
 export function createConifer(opts: {
   height: number;
@@ -93,45 +94,14 @@ export function createConifer(opts: {
   lod?: 'near' | 'mid' | 'far';
   rng: () => number;
 }): THREE.Group {
-  const { height, rng } = opts;
-  const lod = opts.lod ?? 'near';
-  const group = new THREE.Group();
-  const trunkR = Math.max(0.08, height * 0.011);
-
-  const trunkGeo = new THREE.CylinderGeometry(trunkR * 0.55, trunkR, height, lod === 'far' ? 5 : 8, 1);
-  const trunk = new THREE.Mesh(trunkGeo, getMaterial('bark_pine'));
-  trunk.position.y = height / 2;
-  trunk.castShadow = lod === 'near';
-  trunk.receiveShadow = lod === 'near';
-  group.add(trunk);
-
-  // Crown: overlapping skirts from a wide base tapering to a spire.
-  //
-  // First attempt used tall narrow cones stacked with big vertical offsets, which rendered
-  // as detached spikes ("witch hats") rather than a continuous canopy. Real spruce read as
-  // one silhouette: each layer must overlap the one below by roughly half its height, and
-  // the radius taper must be gentle (linear) rather than exponential.
-  const skirts = lod === 'far' ? 3 : lod === 'mid' ? 5 : 7;
-  const crownBase = height * 0.16;
-  const crownHeight = height - crownBase;
-  const maxR = opts.radius ?? height * 0.17;
-  const layerH = crownHeight / (skirts * 0.62); // overlap factor
-
-  for (let i = 0; i < skirts; i++) {
-    const t = i / Math.max(1, skirts - 1);
-    // Linear taper reads as a natural cone; slight jitter keeps it organic.
-    const r = maxR * (1 - t * 0.88) * (0.94 + rng() * 0.12);
-    const h = layerH * (0.95 + rng() * 0.1);
-    const geo = new THREE.ConeGeometry(r, h, lod === 'far' ? 7 : 10, 1);
-    const cone = new THREE.Mesh(geo, getFoliageMaterial((rng() * FOLIAGE_BUCKETS) | 0));
-    // Sit each cone so its base tucks inside the layer beneath it
-    cone.position.y = crownBase + t * (crownHeight - layerH * 0.55) + h * 0.5;
-    cone.rotation.y = rng() * Math.PI * 2;
-    cone.castShadow = lod === 'near';
-    cone.receiveShadow = lod === 'near';
-    group.add(cone);
+  const kind = opts.rng() > 0.45 ? 'pine' : 'spruce';
+  const tree = createTreeGroup(kind, opts.height, opts.rng() * Math.PI * 2);
+  if (opts.radius) {
+    const w = opts.radius / (opts.height * 0.17);
+    tree.scale.x *= w;
+    tree.scale.z *= w;
   }
-  return group;
+  return tree;
 }
 
 /** Irregular faceted boulder built from a perturbed icosahedron. */
@@ -222,6 +192,9 @@ export function createLog(opts: { length: number; radius: number; rng: () => num
  *
  * Reference shows hexagonal-ish ricks of logs with the ends facing the road. Logs are
  * offset row to row so the pile interlocks instead of looking like a grid.
+ *
+ * Built as one `InstancedMesh` of a unit log (bark side + end-grain caps as geometry
+ * groups), so a 26-log stack is two draw calls instead of 78 meshes.
  */
 export function createLogStack(opts: {
   count: number;
@@ -234,24 +207,108 @@ export function createLogStack(opts: {
   const rows = opts.rows ?? Math.max(2, Math.round(Math.sqrt(count)));
   const g = new THREE.Group();
   const perRow = Math.ceil(count / rows);
+  const mats: THREE.Matrix4[] = [];
   let placed = 0;
+
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const v = new THREE.Vector3();
+  const sc = new THREE.Vector3();
 
   for (let r = 0; r < rows && placed < count; r++) {
     const inRow = Math.min(perRow, count - placed);
     for (let i = 0; i < inRow; i++) {
-      const log = createLog({ length, radius, rng });
       const jitter = (rng() - 0.5) * 0.06;
-      log.position.set(
+      v.set(
         (rng() - 0.5) * 0.12,
         radius + r * radius * 1.82,
         (i - (inRow - 1) / 2) * radius * 2.05 + (r % 2 ? radius : 0) + jitter
       );
-      log.rotation.y = (rng() - 0.5) * 0.05;
-      g.add(log);
+      e.set(0, (rng() - 0.5) * 0.05, 0);
+      q.setFromEuler(e);
+      sc.set(length, radius, radius);
+      m.compose(v, q, sc);
+      mats.push(m.clone());
       placed++;
     }
   }
+
+  const inst = new THREE.InstancedMesh(getUnitLogGeometry(), [getMaterial('bark_pine'), getMaterial('log_endgrain')], mats.length);
+  for (let i = 0; i < mats.length; i++) inst.setMatrixAt(i, mats[i]);
+  inst.instanceMatrix.needsUpdate = true;
+  inst.castShadow = true;
+  inst.receiveShadow = true;
+  g.add(inst);
   return g;
+}
+
+/** Unit log (length 1, radius 1, along X) with bark side + end-grain cap groups. Cached. */
+let _unitLogGeo: THREE.BufferGeometry | null = null;
+function getUnitLogGeometry(): THREE.BufferGeometry {
+  if (_unitLogGeo) return _unitLogGeo;
+  const side = new THREE.CylinderGeometry(1, 1, 1, 10, 1, true);
+  side.rotateZ(Math.PI / 2);
+  const capA = new THREE.CircleGeometry(1, 16);
+  capA.rotateY(Math.PI / 2);
+  capA.translate(0.5, 0, 0);
+  const capB = new THREE.CircleGeometry(1, 16);
+  capB.rotateY(-Math.PI / 2);
+  capB.translate(-0.5, 0, 0);
+  _unitLogGeo = mergeWithGroups([
+    { geo: side, mat: 0 },
+    { geo: capA, mat: 1 },
+    { geo: capB, mat: 1 },
+  ]);
+  return _unitLogGeo;
+}
+
+/**
+ * Merges geometries while preserving per-part material groups (for multi-material
+ * instanced meshes). Parts are concatenated in order; groups are emitted per part.
+ */
+function mergeWithGroups(parts: Array<{ geo: THREE.BufferGeometry; mat: number }>): THREE.BufferGeometry {
+  let totalVerts = 0;
+  let totalIdx = 0;
+  for (const part of parts) {
+    totalVerts += part.geo.attributes.position.count;
+    totalIdx += part.geo.index ? part.geo.index.count : part.geo.attributes.position.count;
+  }
+  const pos = new Float32Array(totalVerts * 3);
+  const nor = new Float32Array(totalVerts * 3);
+  const uv = new Float32Array(totalVerts * 2);
+  const idx = new Uint32Array(totalIdx);
+  const groups: Array<{ start: number; count: number; mat: number }> = [];
+  let vOff = 0;
+  let iOff = 0;
+  for (const part of parts) {
+    const g = part.geo;
+    const p = g.attributes.position as THREE.BufferAttribute;
+    const n = g.attributes.normal as THREE.BufferAttribute;
+    const u = g.attributes.uv as THREE.BufferAttribute;
+    pos.set(p.array as Float32Array, vOff * 3);
+    if (n) nor.set(n.array as Float32Array, vOff * 3);
+    if (u) uv.set(u.array as Float32Array, vOff * 2);
+    const gi = g.index;
+    const start = iOff;
+    if (gi) {
+      const arr = gi.array as Uint32Array | Uint16Array;
+      for (let i = 0; i < arr.length; i++) idx[iOff + i] = arr[i] + vOff;
+      iOff += arr.length;
+    } else {
+      for (let i = 0; i < p.count; i++) idx[iOff + i] = i + vOff;
+      iOff += p.count;
+    }
+    groups.push({ start, count: iOff - start, mat: part.mat });
+    vOff += p.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  for (const gr of groups) out.addGroup(gr.start, gr.count, gr.mat);
+  return out;
 }
 
 /** Sawn timber / plank bundle. */
@@ -336,6 +393,22 @@ export function createLoggingCrane(): THREE.Group {
     log.rotation.y = Math.PI / 2 + (i - 1) * 0.06;
     g.add(log);
   }
+
+  // Hydraulic hose along the boom (curved tube)
+  const hoseCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.2, 2.6, -0.4),
+    new THREE.Vector3(-0.2, 3.6, -2.2),
+    new THREE.Vector3(-0.2, 4.6, -4.2),
+    new THREE.Vector3(-0.2, 5.2, -5.8),
+  ]);
+  const hose = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve, 12, 0.035, 5), dark);
+  g.add(hose);
+
+  // Hook block hanging from the cable
+  const block = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.4, 0.14), metal);
+  block.position.set(-0.2, 3.15, -6.6);
+  block.castShadow = true;
+  g.add(block);
 
   // Cables
   const cableMat = new THREE.LineBasicMaterial({ color: 0x1b1b1b });
@@ -497,6 +570,28 @@ export function createWatchtower(opts: { height?: number } = {}): PropResult {
   roof.castShadow = true;
   g.add(roof);
 
+  // Knee braces under the deck corners
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.1, 0.12), wood);
+      brace.position.set(sx * (legTop + 0.55), deckY - 0.55, sz * (legTop + 0.55));
+      brace.rotation.z = -sx * 0.7;
+      brace.rotation.x = sz * 0.7;
+      brace.castShadow = true;
+      g.add(brace);
+    }
+  }
+
+  // Rope coil + bucket on the deck
+  const coil = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 6, 14), plainMaterials.rope());
+  coil.position.set(railW * 0.3, deckY + 0.16, railW * 0.28);
+  coil.rotation.x = Math.PI / 2;
+  g.add(coil);
+  const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, 0.26, 10), plainMaterials.rustyMetal());
+  bucket.position.set(-railW * 0.32, deckY + 0.25, -railW * 0.26);
+  bucket.castShadow = true;
+  g.add(bucket);
+
   // Ladder
   const ladder = new THREE.Group();
   for (const sx of [-1, 1]) {
@@ -594,14 +689,61 @@ export function createCabin(opts: {
   door.position.set(0, 1.0, d / 2 + 0.02);
   g.add(door);
 
-  for (const [x, y] of [[-w * 0.3, 1.75], [w * 0.3, 1.75]]) {
-    const win = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.8, 0.06), dark);
+  // One window is lit from inside — the warm rectangle in the reference stills.
+  const litGlass = new THREE.MeshStandardMaterial({
+    color: 0x2a1c0c, emissive: 0xff9a3c, emissiveIntensity: 0.85, roughness: 0.4,
+  });
+  for (const [x, y, lit] of [[-w * 0.3, 1.75, false], [w * 0.3, 1.75, true]] as const) {
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.8, 0.06), lit ? litGlass : dark);
     win.position.set(x, y, d / 2 + 0.02);
     g.add(win);
     const frame = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.9, 0.04), wood);
     frame.position.set(x, y, d / 2 + 0.01);
     g.add(frame);
+    // Mullions: cross bars dividing the pane
+    const mullV = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.8, 0.03), wood);
+    mullV.position.set(x, y, d / 2 + 0.055);
+    g.add(mullV);
+    const mullH = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.05, 0.03), wood);
+    mullH.position.set(x, y, d / 2 + 0.055);
+    g.add(mullH);
+    // Sill
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.07, 0.14), wood);
+    sill.position.set(x, y - 0.48, d / 2 + 0.05);
+    g.add(sill);
   }
+
+  // Door handle + step
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.05), plainMaterials.darkMetal());
+  handle.position.set(0.32, 1.05, d / 2 + 0.07);
+  g.add(handle);
+  const step = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, 0.4), wood);
+  step.position.set(0, 0.06, d / 2 + 0.22);
+  step.castShadow = true;
+  g.add(step);
+
+  // Corner boards hiding the wall joints
+  for (const sx of [-1, 1]) {
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.18, h, 0.18), wood);
+    board.position.set(sx * (w / 2 - 0.02), h / 2, d / 2 - 0.02);
+    board.castShadow = true;
+    g.add(board);
+  }
+
+  // Stone foundation strip
+  const found = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.1, 0.22, d + 0.1),
+    new THREE.MeshStandardMaterial({ color: 0x6e6a60, roughness: 1 })
+  );
+  found.position.y = 0.11;
+  found.receiveShadow = true;
+  g.add(found);
+
+  // Firewood stack beside the porch
+  const firewood = createLogStack({ count: 9, length: 1.1, radius: 0.11, rng: () => 0.5, rows: 3 });
+  firewood.position.set(w * 0.42, 0.22, d / 2 + 1.0);
+  firewood.rotation.y = Math.PI / 2;
+  g.add(firewood);
 
   // Porch
   const porchDepth = 1.9;
@@ -686,6 +828,38 @@ export function createShed(opts: { width?: number; depth?: number; height?: numb
   door.position.set(0, h * 0.41, d / 2 + 0.03);
   g.add(door);
 
+  // Door frame + hinges + padlock hasp
+  const frameMat = plainMaterials.darkMetal();
+  for (const sx of [-1, 1]) {
+    const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.09, h * 0.86, 0.07), frameMat);
+    jamb.position.set(sx * (w * 0.26), h * 0.43, d / 2 + 0.03);
+    g.add(jamb);
+  }
+  for (const hy of [h * 0.62, h * 0.24]) {
+    const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.03), frameMat);
+    hinge.position.set(-w * 0.22, hy, d / 2 + 0.07);
+    g.add(hinge);
+  }
+  const hasp = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.16, 0.03), frameMat);
+  hasp.position.set(w * 0.2, h * 0.45, d / 2 + 0.07);
+  g.add(hasp);
+
+  // Ridge cap along the roof
+  const ridge = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, 0.07, 0.22), metal);
+  ridge.position.y = h + 0.08;
+  g.add(ridge);
+
+  // Rust streaks running down from the roofline
+  const streakMat = new THREE.MeshStandardMaterial({
+    color: 0x4a2c16, roughness: 1, transparent: true, opacity: 0.5,
+    polygonOffset: true, polygonOffsetFactor: -1,
+  });
+  for (let i = 0; i < 4; i++) {
+    const streak = new THREE.Mesh(new THREE.PlaneGeometry(0.09 + (i % 3) * 0.04, h * 0.55), streakMat);
+    streak.position.set(-w * 0.36 + i * (w * 0.24), h * 0.45, d / 2 + 0.012);
+    g.add(streak);
+  }
+
   return {
     root: g,
     colliders: [{ minX: -w / 2, maxX: w / 2, minZ: -d / 2, maxZ: d / 2, height: h }],
@@ -714,19 +888,32 @@ export function createSandbagBarricade(opts: {
 
   for (let c = 0; c < courses; c++) {
     for (let i = 0; i < perCourse; i++) {
-      const bag = new THREE.Mesh(bagGeo, bagMat);
-      bag.scale.set(1.0, 0.52, 0.72);
-      bag.position.set(
-        (i - (perCourse - 1) / 2) * bagW + (c % 2 ? bagW * 0.5 : 0),
-        0.19 + c * 0.2,
-        (rng() - 0.5) * 0.04
-      );
-      bag.rotation.y = (rng() - 0.5) * 0.22;
-      bag.rotation.z = (rng() - 0.5) * 0.1;
-      bag.castShadow = true;
-      bag.receiveShadow = true;
-      g.add(bag);
+      // Two rows deep so the wall has real thickness from the side
+      for (const rowZ of [-0.14, 0.14]) {
+        const bag = new THREE.Mesh(bagGeo, bagMat);
+        bag.scale.set(1.0, 0.52, 0.72);
+        bag.position.set(
+          (i - (perCourse - 1) / 2) * bagW + (c % 2 ? bagW * 0.5 : 0),
+          0.19 + c * 0.2,
+          rowZ + (rng() - 0.5) * 0.04
+        );
+        bag.rotation.y = (rng() - 0.5) * 0.22;
+        bag.rotation.z = (rng() - 0.5) * 0.1;
+        bag.castShadow = true;
+        bag.receiveShadow = true;
+        g.add(bag);
+      }
     }
+  }
+
+  // A few loose bags dropped on top and beside the wall
+  for (let i = 0; i < 4; i++) {
+    const bag = new THREE.Mesh(bagGeo, bagMat);
+    bag.scale.set(1.0, 0.52, 0.72);
+    bag.position.set((rng() - 0.5) * length * 0.7, 0.72 + rng() * 0.08, (rng() - 0.5) * 0.2);
+    bag.rotation.set((rng() - 0.5) * 0.3, rng() * Math.PI, (rng() - 0.5) * 0.3);
+    bag.castShadow = true;
+    g.add(bag);
   }
 
   if (opts.wire) {
@@ -840,6 +1027,55 @@ export function createTruck(opts: { variant?: 'flatbed' | 'wreck'; rng: () => nu
     g.add(wheel);
   }
 
+  // Wheel hubs
+  const hubGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.34, 8);
+  for (const [x, z] of wheelPositions) {
+    const hub = new THREE.Mesh(hubGeo, dark);
+    hub.rotation.z = Math.PI / 2;
+    hub.position.set(x, 0.46, z);
+    g.add(hub);
+  }
+
+  // Side mirrors on stalks
+  for (const sx of [-1, 1]) {
+    const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.5, 5), dark);
+    stalk.position.set(sx * 1.12, chassisY + 1.35, 2.35);
+    stalk.rotation.z = sx * 0.5;
+    g.add(stalk);
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.3, 0.18), dark);
+    mirror.position.set(sx * 1.22, chassisY + 1.5, 2.35);
+    g.add(mirror);
+  }
+
+  // Vertical exhaust stack behind the cab
+  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.9, 8), dark);
+  exhaust.position.set(0.95, chassisY + 1.3, 0.35);
+  exhaust.castShadow = true;
+  g.add(exhaust);
+
+  // Fuel tank under the bed
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 1.4, 10), dark);
+  tank.rotation.x = Math.PI / 2;
+  tank.position.set(-0.7, 0.42, 0.2);
+  g.add(tank);
+
+  // Spare wheel on the bed side
+  const spare = new THREE.Mesh(wheelGeo, wheelMat);
+  spare.position.set(1.08, chassisY + 0.75, -2.6);
+  g.add(spare);
+
+  // Headlights (pale lenses; wrecks have one smashed)
+  const lensMat = new THREE.MeshStandardMaterial({
+    color: 0xd8d2b8, roughness: 0.25, metalness: 0.3,
+    emissive: wreck ? 0x000000 : 0xfff2c0, emissiveIntensity: wreck ? 0 : 0.25,
+  });
+  for (const sx of [-1, 1]) {
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.05, 10), lensMat);
+    lens.rotation.x = Math.PI / 2;
+    lens.position.set(sx * 0.72, chassisY + 0.5, 3.53);
+    g.add(lens);
+  }
+
   // Cargo in the bed
   if (!wreck) {
     const bundle = createPlankBundle({ count: 10, rng });
@@ -875,6 +1111,21 @@ export function createPallet(opts: { rng: () => number }): THREE.Group {
     bearer.position.set(0, 0.07, sx * 0.42);
     g.add(bearer);
   }
+
+  // Half the pallets carry a crate — stacked supply staging
+  if (opts.rng() > 0.5) {
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.55, 0.7), wood);
+    crate.position.set((opts.rng() - 0.5) * 0.1, 0.46, (opts.rng() - 0.5) * 0.08);
+    crate.rotation.y = (opts.rng() - 0.5) * 0.15;
+    crate.castShadow = true;
+    crate.receiveShadow = true;
+    g.add(crate);
+    const stencil = createStencil(opts.rng() > 0.5 ? 'SUPPLY' : 'RATIONS', 0.5);
+    stencil.position.copy(crate.position);
+    stencil.position.z += 0.36;
+    stencil.position.y -= 0.02;
+    g.add(stencil);
+  }
   return g;
 }
 
@@ -891,6 +1142,28 @@ export function createTarpedCrate(opts: { size: number; rng: () => number }): TH
   crate.castShadow = true;
   crate.receiveShadow = true;
   g.add(crate);
+
+  // Corner battens + top/bottom rails: what makes a crate read as a crate
+  const battenMat = getMaterial('wood_planks');
+  const bw = size * 0.09;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const batten = new THREE.Mesh(new THREE.BoxGeometry(bw, size * 0.8, bw), battenMat);
+      batten.position.set(sx * (size / 2 - bw / 2), (size * 0.8) / 2, sz * (size * 0.45 - bw / 2));
+      batten.castShadow = true;
+      g.add(batten);
+    }
+  }
+  for (const ry of [size * 0.06, size * 0.74]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(size + 0.02, bw, size * 0.9 + 0.02), battenMat);
+    rail.position.y = ry;
+    g.add(rail);
+  }
+
+  // Stencilled supply marking on the front face
+  const stencil = createStencil(rng() > 0.5 ? 'SUPPLY' : 'AMMO 7.62', size * 0.62);
+  stencil.position.set(0, size * 0.42, size * 0.45 + 0.012);
+  g.add(stencil);
 
   // Tarp: draped over the top of the crate.
   //
@@ -957,23 +1230,56 @@ export function createBarrel(): THREE.Group {
   body.receiveShadow = true;
   g.add(body);
 
-  for (const y of [0.24, 0.62]) {
+  for (const y of [0.18, 0.43, 0.68]) {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.022, 5, 14), plainMaterials.rustyMetal());
     ring.position.y = y;
     ring.rotation.x = Math.PI / 2;
     g.add(ring);
   }
+
+  // Lid + bung hole
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.29, 0.05, 12), plainMaterials.rustyMetal());
+  lid.position.y = 0.885;
+  lid.castShadow = true;
+  g.add(lid);
+  const bung = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 8), plainMaterials.darkMetal());
+  bung.position.set(0.12, 0.915, 0.05);
+  g.add(bung);
+
   return g;
 }
 
+let _concreteMat: THREE.MeshStandardMaterial | null = null;
+function getConcreteMaterial(): THREE.MeshStandardMaterial {
+  if (!_concreteMat) _concreteMat = new THREE.MeshStandardMaterial({ color: 0x8d8b84, roughness: 0.9, metalness: 0.02 });
+  return _concreteMat;
+}
+
 /** Concrete jersey barrier. */
-export function createJerseyBarrier(): THREE.Mesh {
-  const concrete = new THREE.MeshStandardMaterial({ color: 0x8d8b84, roughness: 0.9, metalness: 0.02 });
+export function createJerseyBarrier(): THREE.Group {
+  const g = new THREE.Group();
+  const concrete = getConcreteMaterial();
   const m = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.85, 0.55), concrete);
   m.position.y = 0.42;
   m.castShadow = true;
   m.receiveShadow = true;
-  return m;
+  g.add(m);
+
+  // Lifting slots (dark insets) + a couple of exposed rebar stubs
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x3a3833, roughness: 1 });
+  for (const sx of [-0.55, 0.55]) {
+    const slot = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.07, 0.1), darkMat);
+    slot.position.set(sx, 0.72, 0.24);
+    g.add(slot);
+  }
+  const rebarMat = plainMaterials.rustyMetal();
+  for (const sx of [-0.8, 0.3]) {
+    const stub = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.14, 5), rebarMat);
+    stub.position.set(sx, 0.88, 0.05);
+    stub.rotation.z = (sx > 0 ? 1 : -1) * 0.25;
+    g.add(stub);
+  }
+  return g;
 }
 
 /** Fallen mossy log lying across the ground. */
@@ -1083,6 +1389,23 @@ export function createUtilityPole(opts: { height: number; rng: () => number }): 
     g.add(ins);
   }
 
+  // Second, lower crossarm
+  const arm2 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.09, 0.09), wood);
+  arm2.position.y = height - 1.5;
+  arm2.castShadow = true;
+  g.add(arm2);
+
+  // Guy wire to a ground anchor
+  const guyMat = new THREE.LineBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.8 });
+  const guyPts = [
+    new THREE.Vector3(0, height - 1.2, 0),
+    new THREE.Vector3(1.6, 0.05, 1.6),
+  ];
+  g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(guyPts), guyMat));
+  const anchor = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.25, 0.3), plainMaterials.darkMetal());
+  anchor.position.set(1.6, 0.08, 1.6);
+  g.add(anchor);
+
   // Transformer can on some poles
   if (opts.rng() > 0.55) {
     const can = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.7, 10), metal);
@@ -1176,4 +1499,291 @@ export function createTarpedStack(opts: { rng: () => number }): THREE.Group {
   }
 
   return g;
+}
+
+/* ------------------------------------------------------------------ */
+/* Detail helpers: contact shadows, sawdust, stumps, reeds, puddles    */
+/* ------------------------------------------------------------------ */
+
+let _contactTex: THREE.Texture | null = null;
+
+/** Soft radial-gradient blob used as a fake ambient-occlusion contact shadow. */
+function getContactTexture(): THREE.Texture {
+  if (_contactTex) return _contactTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  g.addColorStop(0, 'rgba(0,0,0,0.62)');
+  g.addColorStop(0.55, 'rgba(0,0,0,0.34)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  _contactTex = new THREE.CanvasTexture(c);
+  return _contactTex;
+}
+
+/**
+ * Fake contact shadow: a dark gradient quad laid on the ground under a prop.
+ *
+ * The shadow map is a tight 52 m box around the player, so props outside it get no
+ * grounding at all and float. A soft blob under every hero prop anchors it cheaply —
+ * the standard trick for overcast scenes where real shadows are weak anyway.
+ */
+const _contactMats = new Map<number, THREE.MeshBasicMaterial>();
+export function createContactShadow(size: number, opacity = 0.5): THREE.Mesh {
+  let mat = _contactMats.get(opacity);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({
+      map: getContactTexture(),
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      color: 0x000000,
+    });
+    _contactMats.set(opacity, mat);
+  }
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.006;
+  m.renderOrder = 1;
+  return m;
+}
+
+let _sawdustMat: THREE.MeshStandardMaterial | null = null;
+function getSawdustMaterial(): THREE.MeshStandardMaterial {
+  if (!_sawdustMat) _sawdustMat = new THREE.MeshStandardMaterial({ color: 0xb39b6e, roughness: 1 });
+  return _sawdustMat;
+}
+
+/** Pale sawdust pile under a log stack — the tell-tale sign of a worked yard. */
+export function createSawdustPile(radius: number): THREE.Mesh {
+  const geo = new THREE.ConeGeometry(radius, radius * 0.32, 12, 1);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const n = 1 + (Math.sin(x * 9.1) + Math.cos(z * 7.3)) * 0.05;
+    pos.setX(i, x * n);
+    pos.setZ(i, z * n);
+  }
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, getSawdustMaterial());
+  m.position.y = radius * 0.14;
+  m.receiveShadow = true;
+  return m;
+}
+
+/** Unit stump (radius 1, height 1) with bark side + end-grain top. Cached. */
+let _stumpGeo: THREE.BufferGeometry | null = null;
+function getStumpGeometry(): THREE.BufferGeometry {
+  if (_stumpGeo) return _stumpGeo;
+  const side = new THREE.CylinderGeometry(1, 1.12, 1, 10, 1, true);
+  side.translate(0, 0.5, 0);
+  const top = new THREE.CircleGeometry(1, 14);
+  top.rotateX(-Math.PI / 2);
+  top.translate(0, 1, 0);
+  _stumpGeo = mergeWithGroups([
+    { geo: side, mat: 0 },
+    { geo: top, mat: 1 },
+  ]);
+  return _stumpGeo;
+}
+
+/**
+ * Instanced field of tree stumps — a logging camp is littered with them, and they are
+ * the strongest single cue that the forest was worked rather than planted.
+ */
+export function createStumpField(opts: {
+  spots: Array<{ x: number; z: number; r: number; h: number; rot: number }>;
+}): THREE.InstancedMesh | null {
+  if (opts.spots.length === 0) return null;
+  const inst = new THREE.InstancedMesh(
+    getStumpGeometry(),
+    [getMaterial('bark_pine'), getMaterial('log_endgrain')],
+    opts.spots.length
+  );
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const v = new THREE.Vector3();
+  const sc = new THREE.Vector3();
+  opts.spots.forEach((sp, i) => {
+    e.set(0, sp.rot, 0);
+    q.setFromEuler(e);
+    v.set(sp.x, 0, sp.z);
+    sc.set(sp.r, sp.h, sp.r);
+    m.compose(v, q, sc);
+    inst.setMatrixAt(i, m);
+  });
+  inst.instanceMatrix.needsUpdate = true;
+  inst.castShadow = true;
+  inst.receiveShadow = true;
+  return inst;
+}
+
+/**
+ * Instanced pond reeds / cattails: thin stems with brown heads, ringing the bank.
+ * Two instanced meshes (stems + heads) share the same matrices.
+ */
+export function createReedField(opts: {
+  spots: Array<{ x: number; z: number; h: number; rot: number }>;
+}): THREE.Group | null {
+  if (opts.spots.length === 0) return null;
+  const g = new THREE.Group();
+
+  const stemGeo = new THREE.CylinderGeometry(0.008, 0.014, 1, 5, 3);
+  stemGeo.translate(0, 0.5, 0);
+  const headGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.14, 6);
+  headGeo.translate(0, 0.93, 0);
+
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x4a5a34, roughness: 0.9 });
+  const headMat = new THREE.MeshStandardMaterial({ color: 0x4a3018, roughness: 1 });
+
+  const stems = new THREE.InstancedMesh(stemGeo, stemMat, opts.spots.length);
+  const heads = new THREE.InstancedMesh(headGeo, headMat, opts.spots.length);
+
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const v = new THREE.Vector3();
+  const sc = new THREE.Vector3();
+  opts.spots.forEach((sp, i) => {
+    // Slight lean away from vertical, as real reeds do
+    e.set(Math.sin(sp.rot) * 0.12, sp.rot, Math.cos(sp.rot) * 0.12);
+    q.setFromEuler(e);
+    v.set(sp.x, -0.05, sp.z);
+    sc.set(1, sp.h, 1);
+    m.compose(v, q, sc);
+    stems.setMatrixAt(i, m);
+    heads.setMatrixAt(i, m);
+  });
+  stems.instanceMatrix.needsUpdate = true;
+  heads.instanceMatrix.needsUpdate = true;
+  stems.castShadow = true;
+  heads.castShadow = true;
+  g.add(stems, heads);
+  return g;
+}
+
+let _puddleMat: THREE.MeshStandardMaterial | null = null;
+function getPuddleMaterial(): THREE.MeshStandardMaterial {
+  if (!_puddleMat) {
+    _puddleMat = new THREE.MeshStandardMaterial({ color: 0x232b26, roughness: 0.06, metalness: 0.55 });
+  }
+  return _puddleMat;
+}
+
+/** Still puddle: dark, near-mirror disc that catches the sky. */
+export function createPuddle(size: number): THREE.Mesh {
+  const geo = new THREE.CircleGeometry(size, 18);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const n = 1 + Math.sin(x * 3.1 + y * 2.3) * 0.12;
+    pos.setX(i, x * n);
+    pos.setY(i, y * n);
+  }
+  const m = new THREE.Mesh(geo, getPuddleMaterial());
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.014;
+  m.receiveShadow = true;
+  return m;
+}
+
+/** Stencilled crate marking ("SUPPLY", "AMMO 7.62", ...). Cached per text. */
+const _stencilCache = new Map<string, THREE.Texture>();
+export function getStencilTexture(text: string): THREE.Texture {
+  const hit = _stencilCache.get(text);
+  if (hit) return hit;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 128);
+  ctx.fillStyle = 'rgba(232,226,210,0.85)';
+  ctx.font = 'bold 44px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 52);
+  ctx.font = 'bold 22px monospace';
+  ctx.fillStyle = 'rgba(232,226,210,0.6)';
+  ctx.fillText('LOT 44-B', 128, 96);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  _stencilCache.set(text, tex);
+  return tex;
+}
+
+const _stencilMats = new Map<string, THREE.MeshStandardMaterial>();
+/** A stencil decal plane for crate sides. */
+export function createStencil(text: string, width: number): THREE.Mesh {
+  let mat = _stencilMats.get(text);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({
+      map: getStencilTexture(text),
+      transparent: true,
+      alphaTest: 0.25,
+      roughness: 0.9,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    _stencilMats.set(text, mat);
+  }
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(width, width * 0.5), mat);
+  return m;
+}
+
+let _dirtTex: THREE.CanvasTexture | null = null;
+function getDirtTexture(): THREE.CanvasTexture {
+  if (_dirtTex) return _dirtTex;
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+  // A cluster of soft blobs with ragged edges — reads as a patch of bare soil.
+  const rng = seeded(0xd1);
+  for (let i = 0; i < 26; i++) {
+    const cx = size / 2 + (rng() - 0.5) * size * 0.62;
+    const cy = size / 2 + (rng() - 0.5) * size * 0.62;
+    const r = size * (0.07 + rng() * 0.16);
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    const a = 0.28 + rng() * 0.4;
+    g.addColorStop(0, `rgba(255,255,255,${a})`);
+    g.addColorStop(0.6, `rgba(255,255,255,${a * 0.55})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  _dirtTex = new THREE.CanvasTexture(c);
+  return _dirtTex;
+}
+
+const _dirtMats = new Map<number, THREE.MeshStandardMaterial>();
+/** Bare-soil / mud decal: dark irregular patch that breaks up uniform ground. */
+export function createDirtPatch(size: number, tone: 0 | 1 = 0): THREE.Mesh {
+  let mat = _dirtMats.get(tone);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({
+      map: getDirtTexture(),
+      color: tone === 0 ? 0x6b5638 : 0x54462f,
+      transparent: true,
+      opacity: tone === 0 ? 0.42 : 0.5,
+      roughness: 1,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    _dirtMats.set(tone, mat);
+  }
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+  m.rotation.x = -Math.PI / 2;
+  return m;
 }
