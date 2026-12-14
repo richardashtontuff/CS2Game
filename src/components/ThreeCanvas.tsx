@@ -7,6 +7,7 @@ import { soundManager } from '../utils/audio';
 import { cloneModelObject, loadChunkedRawObject, loadModelFromUrl } from '../utils/modelLoader';
 import { buildLumberCamp } from '../world/LumberCamp';
 import { createAtmosphere, ATMOSPHERE_PRESETS } from '../world/Atmosphere';
+import { loadAuthoredTextures } from '../world/TextureLoader';
 
 interface ThreeCanvasProps {
   mode: AppMode;
@@ -673,6 +674,10 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     });
     scene.add(camp.root);
     campRef.current = camp;
+
+    // Non-blocking: swap any authored textures that exist in public/textures/ onto their
+    // shared materials. Slots without files keep their procedural placeholder.
+    void loadAuthoredTextures();
 
     const arenaGroup = new THREE.Group();
     scene.add(arenaGroup);

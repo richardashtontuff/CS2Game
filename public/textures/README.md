@@ -1,12 +1,22 @@
 # Texture drop-in folder
 
-Save authored textures here, named after their slot id from `TEXTURE_MANIFEST.md`.
+Name files by slot id, per `TEXTURE_REQUIREMENTS.md` at the repo root:
 
-    public/textures/mud_ground.jpg
-    public/textures/bark_pine.jpg
-    public/textures/wood_planks.jpg
-    ...
+    <slot>_albedo.jpg      base colour (sRGB)
+    <slot>_normal.jpg      tangent-space normal (OpenGL, +Y up)
+    <slot>_roughness.jpg   roughness, greyscale
+    <slot>_ao.jpg          ambient occlusion, greyscale (optional)
 
-Every prop already shares one material per slot, so replacing one image updates every
-surface that uses it across the whole camp. See `TEXTURE_MANIFEST.md` at the repo root for
-resolutions, tiling and per-slot descriptions.
+Example:
+
+    public/textures/mud_ground_albedo.jpg
+    public/textures/mud_ground_normal.jpg
+    public/textures/mud_ground_roughness.jpg
+
+Every file is optional and independent. Slots with no files keep their procedural
+placeholder, so partial delivery is fine.
+
+All props share one material per slot, so replacing an image updates every surface using
+it across the whole camp at once.
+
+Run the app and check the console: `[textures] N/13 slots using authored textures`.
