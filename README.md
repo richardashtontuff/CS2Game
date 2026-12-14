@@ -1,45 +1,131 @@
-# PolyVerse 3D — CS2Game Studio & FPS/TPS Arena
+# PolyVerse 3D — FPS/TPS Arena & 3D Studio
 
-## Pinned Source Repository
+A browser FPS/TPS arena and 3D model inspector built with **React 19**, **TypeScript**, and **three.js r187**.
 
-- **GitHub Repository**: https://github.com/richardashtontuff/CS2Game/tree/main
-- **Owner**: `richardashtontuff`
-- **Branch**: `main`
+Click the viewport to lock the cursor, then run, strafe, jump, mantle onto crates, and shoot patrol drones while collecting energy gems. Switch to **3D Studio** to inspect any rigged model, scrub its animation clips, tune materials, and try lighting presets.
 
-## Synced FBX & Animation Assets
+---
 
-All character geometry, textures, skeleton rig (`33` Mixamo bones), and animation clips are sourced from the pinned `CS2Game` repository:
+## Quick start
 
-| Repo File | In-App Usage | Local Asset Path |
-|---|---|---|
-| `Running.fbx` | Base rigged character mesh + textures + `Running` sprint (`0.63s`) | `public/models/Running_part0.bin`, `Running_part1.bin`, `Running_part2.bin` |
-| `AK47.fbx` | First-person & third-person AK-47 rifle model + textures | `public/models/AK47_part0.bin`–`part3.bin` |
-| `Idle.fbx` | `Idle` handgun standing stance (`1.97s`) | `public/models/animations/idle.json` |
-| `Rifle Idle.fbx` | `Rifle Idle` standing rifle low-ready stance (`10.63s`) | `public/models/animations/rifle_idle.json` |
-| `Rifle Aiming Idle.fbx` | `Rifle Aiming Idle` standing ADS aim stance (`3.10s`) | `public/models/animations/rifle_aiming_idle.json` |
-| `Idle Crouching Aiming.fbx` | `Idle Crouching Aiming` crouched ADS aim stance (`2.10s`) | `public/models/animations/idle_crouching_aiming.json` |
-| `Run Forward.fbx` | `Run Forward` armed combat run (`0.50s`) | `public/models/animations/run_forward.json` |
-| `Run Backward.fbx` | `Run Backward` tactical retreat (`0.50s`) | `public/models/animations/run_backward.json` |
-| `Crouched Run.fbx` | `Crouched Run` ADS/crouch forward run (`0.77s`) | `public/models/animations/crouched_run.json` |
-| `StrafeLeft.fbx` | `Strafe Left` sprint-strafe (`0.53s`) | `public/models/animations/strafe_left.json` |
-| `StrafeRight.fbx` | `Strafe Right` sprint-strafe (`0.67s`) | `public/models/animations/strafe_right.json` |
-| `Crouch Strafe Run Left.fbx` | `Crouch Strafe Run Left` ADS/crouch tactical strafe (`0.50s`) | `public/models/animations/strafe_run_left.json` |
-| `Crouched Strafe Run Right.fbx` | `Crouched Strafe Run Right` ADS/crouch tactical strafe (`0.60s`) | `public/models/animations/strafe_run_right.json` |
-| `Gunplay.fbx` | `Gunplay` firing weapon recoil animation (`0.20s`) | `public/models/animations/gunplay.json` |
-| `Reloading.fbx` | `Reloading` moving magazine reload (`3.67s`) | `public/models/animations/reloading.json` |
-| `ReloadIdle.fbx` | `Reload Idle` stationary magazine reload (`3.30s`) | `public/models/animations/reload_idle.json` |
-| `Climbing.fbx` | `Climbing` (`ClimbLoop` + `ClimbMantle` ledge hang & swing over, `3.83s`) | `public/models/animations/climbing.json` |
-| `Rifle Put Away.fbx` | `Rifle Put Away` holsters AK-47 on back before climbing (`2.30s`) | `public/models/animations/rifle_put_away.json` |
-| `Rifle Pull Out.fbx` | `Rifle Pull Out` draws AK-47 from back after climbing (`2.03s`) | `public/models/animations/rifle_pull_out.json` |
-| `Jump.fbx` | `Jump` aligned takeoff-to-landing subclip (`0.90s`) | `public/models/animations/jump.json` |
+```bash
+npm ci          # install exactly what package-lock.json pins
+npm run dev     # http://localhost:3000
+```
+
+| Script              | What it does                                                          |
+| ------------------- | --------------------------------------------------------------------- |
+| `npm run dev`       | Vite dev server on `0.0.0.0:3000` (works behind a proxy/preview host) |
+| `npm run build`     | Production build into `dist/`                                         |
+| `npm run preview`   | Serve the built app on `0.0.0.0:3000`                                 |
+| `npm run typecheck` | `tsc --noEmit` with `strict` enabled                                  |
+| `npm test`          | Vitest suite (no browser or WebGL needed)                             |
+| `npm run verify`    | typecheck + tests + build — use this before committing                |
+
+**Requirements:** Node **20.19+**. Only `npm` is supported; there is no Bun/`bun.lock` setup.
+
+If you clone with Git LFS, run `git lfs install` first — the binary assets in `public/models/` are tracked by LFS (see `.gitattributes`).
+
+---
 
 ## Controls
 
-- **Click Viewport**: Lock cursor for 1:1 FPS & Fortnite-style Third-Person camera pan (`ESC` to unlock)
-- **W / A / S / D**: Move & Strafe (`Run Forward`, `Run Backward`, `Strafe Left`, `Strafe Right`, or `Crouched` variants while aiming/crouched)
-- **Space**: Jump (`Jump`) or mantle onto a nearby ledge
-- **W / C near amber-trimmed ledges**: Climb up onto crates and sniper towers (`Climbing`)
-- **Left Click / F**: Fire weapon (`Gunplay`)
-- **R**: Reload weapon (`Reloading`)
-- **Right Click / Shift / Ctrl**: Aim Down Sights (ADS) or Crouch-Run
-- **V**: Toggle between **First-Person (FPS)** and **Fortnite-style Over-the-Shoulder Third-Person (TPS)**
+| Input                               | Action                                             |
+| ----------------------------------- | -------------------------------------------------- |
+| Click viewport                      | Lock cursor (both FPS and TPS) · `Esc` to release  |
+| `W` `A` `S` `D`                     | Move / strafe                                      |
+| `Space`                             | Jump, or mantle when a climbable ledge is in reach |
+| `W` / `C` at an amber-trimmed ledge | Climb (`ClimbLoop` → `ClimbMantle`)                |
+| Left click / `F`                    | Fire (full-auto while held)                        |
+| `R`                                 | Reload                                             |
+| Right click / `Shift`               | Aim down sights                                    |
+| `Ctrl`                              | Crouch                                             |
+| `V`                                 | Toggle first-person / third-person                 |
+
+---
+
+## Architecture
+
+```
+src/
+├── game/                  # Pure, unit-tested game logic (no WebGL)
+│   ├── animationState.ts   # clip sets, clip decision, grip/IK weights, fade policy
+│   ├── arena.ts            # crate/gem/drone layout, ledge search, collision
+│   ├── gameStateTransitions.ts  # score/health/victory rules
+│   └── weaponRig.ts        # AK47 viewmodel + TPS attachment geometry
+├── components/
+│   └── ThreeCanvas.tsx     # scene graph, render loop, input, IK solving
+├── utils/
+│   ├── modelLoader.ts      # FBX/GLB loading, clip normalization, disposal
+│   ├── proceduralModels.ts # built-in robot/fighter models
+│   └── audio.ts            # Web Audio synthesizer
+└── types.ts                # shared types + initial game state
+```
+
+`ThreeCanvas` owns the scene and the animation loop; every decision that can be reasoned
+about without a renderer lives in `src/game/` and is covered by tests.
+
+### Why the animation code looks the way it does
+
+The character rig and the rifle are two independent pieces that must agree every frame.
+Three rules keep them from intersecting:
+
+1. **One clip classifier.** `GRIPPING_CLIPS`, `UNARMED_CLIPS` and `WEAPON_MOUNTED_CLIPS` in
+   `src/game/animationState.ts` are the only place a clip is classified. They are _measured_
+   against the shipped clip JSON (finger pose vs. `Rifle Idle`) by
+   `src/game/__tests__/fingerPose.test.ts`, so a re-exported animation set fails the build
+   instead of clipping through the handguard in the browser.
+2. **Clip yaw is normalized at load.** Mixamo clips start up to 59° apart in hip yaw.
+   `retargetHipsYaw()` removes that difference once, so crossfades cannot sweep the torso and
+   the hand-parented rifle through each other.
+3. **The finger curl is idempotent and opt-in.** The rest pose is captured on load and restored
+   before every curl, and the curl only runs for clips whose hands are authored open.
+
+---
+
+## Assets
+
+The app fetches only these files at runtime:
+
+| Runtime asset                       | Purpose                                                                      |
+| ----------------------------------- | ---------------------------------------------------------------------------- |
+| `public/models/Running_part0-2.bin` | Rigged character mesh, materials, skeleton, `Running` clip                   |
+| `public/models/AK47_part0-3.bin`    | AK-47 prop (measured 0.8995 × 0.2946 × 0.1102; the rig scales it to ~0.98 m) |
+| `public/models/animations/*.json`   | 18 shared-skeleton clips (`AnimationClip.parse` format)                      |
+
+Chunked `.bin` files are byte ranges of a single FBX, reassembled in
+`src/utils/modelLoader.ts`. The upstream FBX sources are **not** committed — they are the
+same data as the `.bin` chunks and only inflate clone size.
+
+Node/camera/IK constants assume a character normalized to **2.4 m**; `TARGET_MODEL_HEIGHT`
+in `modelLoader.ts` is the single knob for that.
+
+### Adding an animation
+
+1. Export the clip from Mixamo on the same skeleton.
+2. Convert it to a `THREE.AnimationClip` JSON (the existing files show the shape).
+3. Drop it in `public/models/animations/` and register it in `ANIMATION_CLIPS` (`src/App.tsx`).
+4. If it carries a rifle, run `npm test` — the finger-pose classifier will tell you whether it
+   needs to be added to `GRIPPING_CLIPS`.
+
+---
+
+## Testing
+
+```bash
+npm test            # 101 tests
+npm run test:watch
+```
+
+No browser required: the suite reads the real clip JSON from `public/models/animations` and
+covers the clip decision tree, grip/IK weights, one-shot restart policy, ledge search,
+collision, support height, and every game-state transition (including the victory latch).
+
+---
+
+## Known limitations
+
+- The `public/models/*.bin` chunks are raw FBX. Converting them to Draco-compressed GLB would
+  cut the first load from ~88 MB to single-digit MB; the AK-47 alone is 1.39 M vertices.
+- The arena is a fixed set of boxes; there is no physics engine and no navigation mesh.
+- Mobile/touch input is not implemented.

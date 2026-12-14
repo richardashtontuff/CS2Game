@@ -726,6 +726,10 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         fireCooldownRef.current > 0 ||
         reloadTimerRef.current > 0 ||
         isWeaponHolsteredRef.current ||
+        // No firing mid-air. `isJumpingRef` is the same flag the Jump clip and the aerial
+        // physics read, so it covers the whole arc from takeoff to landing, including a
+        // jump that was started from a run.
+        isJumpingRef.current ||
         (mantleRef.current.active && mantleRef.current.phase !== 'reequip')
       ) {
         return;
@@ -1739,8 +1743,17 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         }
       } else {
         pivot.quaternion.copy(DEFAULT_TPS_PIVOT_QUAT);
-        // Ensure moving/strafing Mixamo poses keep RightHand & AK buttstock clear of the chest vest
-        const moveClearW = (1 - ikW) * gripW;
+        // Chest-clearance nudge for the two run clips only.
+        //
+        // This used to fire for EVERY non-aiming pose (moveClearW = (1 - ikW) * gripW, which is
+        // ~1 whenever the rifle is held and the player is not aiming), so the right arm was
+        // re-solved by IK on every frame of walking and strafing. Combined with the hard
+        // `curChestFwd < minChestFwd` test below it switched on and off frame to frame as the
+        // arm swung through the threshold, which is what made the arm look like it was
+        // constantly readjusting itself. Run Forward / Run Backward are the only poses where
+        // the buttstock actually reached the chest, so only those get the correction now.
+        const isRunClearPose = /^(Run Forward|Run Backward)$/i.test(activeKey);
+        const moveClearW = isRunClearPose ? (1 - ikW) * gripW : 0;
         if (moveClearW > 0.05 && ra && rfa && spine2BoneRef.current) {
           char.updateMatrixWorld(true);
           spine2BoneRef.current.getWorldPosition(_spine2Pos);
@@ -1753,25 +1766,35 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
           _toGrip.copy(_gripWorld).sub(_spine2Pos);
           const curChestFwd = _toGrip.dot(_aimDir);
           const minChestFwd = 0.345;
-          if (curChestFwd < minChestFwd) {
+          // Ramp corrective weight across a band instead of switching on at a single
+          // threshold, so the IK fades in and out rather than snapping as the hand swings.
+          const chestDeficit = minChestFwd - curChestFwd;
+          const chestRamp = THREE.MathUtils.clamp(chestDeficit / 0.06, 0, 1) * moveClearW;
+          if (chestDeficit > 0 && chestRamp > 0.01) {
             _wristTarget
               .copy(_gripWorld)
-              .addScaledVector(_aimDir, minChestFwd - curChestFwd)
-              .addScaledVector(_rightSide, (minChestFwd - curChestFwd) * 0.35);
+              .addScaledVector(_aimDir, chestDeficit)
+              .addScaledVector(_rightSide, chestDeficit * 0.35);
             _poleHint
               .copy(_rightSide)
               .multiplyScalar(0.75)
               .addScaledVector(_gunUp, -0.85)
               .addScaledVector(_aimDir, -0.25)
               .normalize();
-            solveTwoBoneArmIK(ra, rfa, rh, _wristTarget, _poleHint, moveClearW);
+            solveTwoBoneArmIK(ra, rfa, rh, _wristTarget, _poleHint, chestRamp);
           }
         }
       }
 
       // Read weapon world basis after aiming & solve 2-bone LeftArm IK with steady elbow pole & forearm roll
       pivot.updateMatrixWorld(true);
-      if (guard && la && lfa && lh) {
+      // Gate the left arm on the aim weight, matching the right arm above (ikW > 0.01).
+      // This block was reading gripW (the "holding a rifle" weight, ~1 for every locomotion
+      // clip), so solveTwoBoneArmIK + alignForeArmRoll rewrote the left elbow every frame
+      // even while simply strafing with the gun lowered. That is what read as the elbow
+      // being constantly corrected. The weapon-ahead-of-chest shaping above still uses
+      // gripW, so the gun keeps its clearance while strafing; only the elbow IK is gated.
+      if (guard && la && lfa && lh && ikW > 0.01) {
         guard.getWorldPosition(_guardWorld);
         pivot.getWorldQuaternion(_ikTempQ);
         _ikMat4.makeRotationFromQuaternion(_ikTempQ);
@@ -1813,7 +1836,11 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
       // Gently curl fingers only when open so already-curled Mixamo rifle poses don't clip through AK
       if (gripW > 0.05) {
-        const isAlreadyGrippingPose = /^(Rifle Idle|Rifle Aiming Idle|Idle Crouching Aiming|Gunplay|Crouched Run|Strafe Left|Strafe Right|Crouch Strafe Run Left|Crouched Strafe Run Right)$/i.test(activeKey);
+        // Run Forward / Run Backward added below: their right index finger already sits
+        // 10.5 deg from the Rifle Idle grip (measured), the same as the clips listed here,
+        // so the procedural curl was stacking on an already-closed hand and driving the
+        // fingers into the wooden handguard while running.
+        const isAlreadyGrippingPose = /^(Rifle Idle|Rifle Aiming Idle|Idle Crouching Aiming|Gunplay|Crouched Run|Run Forward|Run Backward|Strafe Left|Strafe Right|Crouch Strafe Run Left|Crouched Strafe Run Right)$/i.test(activeKey);
         if (!isAlreadyGrippingPose) {
           for (let i = 0; i < rightFingerBonesRef.current.length; i++) {
             rightFingerBonesRef.current[i].rotateZ((i === 0 ? -0.08 : -0.14) * gripW);
