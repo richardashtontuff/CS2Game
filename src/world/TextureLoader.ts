@@ -59,6 +59,21 @@ const TILE_METRES: Record<string, number> = {
   moss_overlay: 2,
 };
 
+/**
+ * Slots that must NOT tile.
+ *
+ * `canvas_tarp` is authored as a single tarp panel — stitched hem and brass grommets all
+ * the way around the border. Tiling it would repeat that border across the face of a crate
+ * twenty times over, which reads as a mistake immediately. It is mapped once per surface
+ * instead (`ClampToEdgeWrapping`, repeat 1), which is what the artwork is for.
+ *
+ * `log_endgrain` is already mapped 1:1 onto a circular cap, so it is clamped too.
+ */
+const NON_TILING: Record<string, boolean> = {
+  canvas_tarp: true,
+  log_endgrain: true,
+};
+
 const BASE = '/textures';
 
 /** Tries each extension in turn; resolves null if the file does not exist. */
@@ -99,12 +114,21 @@ function applySet(slot: SurfaceSlot, maps: SlotMaps) {
   if (!mat) return;
 
   const tile = TILE_METRES[slot] ?? 2;
+  const tiling = !NON_TILING[slot];
   for (const tex of [maps.albedo, maps.normal, maps.roughness, maps.ao]) {
     if (tex) {
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
+      tex.wrapS = tiling ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+      tex.wrapT = tiling ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
       tex.anisotropy = 8;
-      tex.repeat.set(1 / tile, 1 / tile);
+      tex.repeat.set(tiling ? 1 / tile : 1, tiling ? 1 / tile : 1);
+    }
+  }
+  // The tarp canvas is laid out in UV space (0..1 across the panel), so its mesh must not
+  // carry its own repeat or the border would still multiply.
+  if (NON_TILING[slot]) {
+    const mat0 = textureSlots.get(slot);
+    if (mat0) {
+      mat0.userData.tilesOnce = true;
     }
   }
 

@@ -582,8 +582,15 @@ export function getMaterial(slot: SurfaceSlot): THREE.MeshStandardMaterial {
         roughness: 1,
         side: THREE.DoubleSide,
       });
+      // Decal layer: transparent, must not write depth or z-fight with the ground, and
+      // must not be lit as a solid surface. The authored map is a scatter of patches on
+      // black; the loader converts luminance to alpha so the gaps vanish.
       mat.transparent = true;
       mat.depthWrite = false;
+      mat.alphaTest = 0.05;
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -2;
+      mat.polygonOffsetUnits = -2;
       break;
     default:
       mat = buildMaterial(slot, { map: mudTexture() });

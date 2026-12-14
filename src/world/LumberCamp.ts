@@ -21,6 +21,7 @@ import {
   createSandbagBarricade,
   createShed,
   createTarpedCrate,
+  createTarpedStack,
   createTruck,
   createWatchtower,
   seeded,
@@ -411,6 +412,14 @@ export function buildLumberCamp(opts: CampOptions = {}): CampResult {
     root.add(pallet);
   }
 
+  // Covered bulk timber stacks — the tarp artwork at its correct physical scale.
+  for (const [tx, tz, rot] of [[-14, -14, 0.4], [4.5, -13, -0.3], [-20, -27, 1.1]] as const) {
+    const stack = createTarpedStack({ rng });
+    stack.position.set(tx, 0, tz);
+    stack.rotation.y = rot;
+    root.add(stack);
+  }
+
   /* ---------------- Barricades ---------------- */
 
   // Sandbag + barbed wire line flanking the south approach
@@ -428,6 +437,32 @@ export function buildLumberCamp(opts: CampOptions = {}): CampResult {
     new THREE.Vector3(2, 0, 29),
     new THREE.Vector3(13, 0.9, 37)
   ), 'Sandbag barricades');
+
+  /* ---------------- Moss decals ---------------- */
+
+  // Moss overlay patches.
+  //
+  // The authored moss atlas is a scatter of irregular patches, so it is used the way it
+  // was drawn: a handful of large quads laid flat just above the ground, positioned where
+  // damp shade would actually collect — under the tree line, along the pond bank, and in
+  // the lee of the boulders. `polygonOffset` on the material keeps them from z-fighting
+  // with the ground plane.
+  const mossMat = getMaterial('moss_overlay');
+  const mossSpots: Array<[number, number, number]> = [
+    // [x, z, size]
+    [-18, -30, 11], [12, -32, 9], [30, 6, 10], [-34, 4, 9],
+    [40, 26, 13], [-14, 44, 8], [20, 40, 9], [-2, -16, 7],
+    [34, -18, 8], [-40, -12, 10], [8, 52, 9], [-26, 20, 7],
+  ];
+  for (const [mx, mz, ms] of mossSpots) {
+    const patch = new THREE.Mesh(new THREE.PlaneGeometry(ms, ms), mossMat);
+    patch.rotation.x = -Math.PI / 2;
+    patch.rotation.z = rng() * Math.PI * 2;
+    patch.position.set(mx, 0.012 + rng() * 0.004, mz);
+    patch.renderOrder = 1;
+    patch.receiveShadow = true;
+    root.add(patch);
+  }
 
   /* ---------------- Site detail ---------------- */
 

@@ -195,12 +195,22 @@ export function createLog(opts: { length: number; radius: number; rng: () => num
   body.receiveShadow = true;
   g.add(body);
 
-  const capGeo = new THREE.CircleGeometry(radius, 10);
+  // End-grain mapping.
+  //
+  // The authored log_endgrain is a photograph of a sawn face: bark rim, growth rings
+  // centred, radial drying checks. CircleGeometry UVs are 0..1 across the inscribed
+  // square, so the rim lands exactly on the circumference — but only if the texture is
+  // clamped (no tiling). The loader handles that; the important part here is orienting
+  // both caps so the rings are not mirrored on the far end.
+  const capGeo = new THREE.CircleGeometry(radius, 16);
   const capMat = getMaterial('log_endgrain');
   for (const dir of [1, -1]) {
     const cap = new THREE.Mesh(capGeo, capMat);
     cap.position.x = (dir * length) / 2;
     cap.rotation.y = (dir * Math.PI) / 2;
+    // Reverse the winding on the far end so the normal faces outward and the grain reads
+    // the same way round as the near end.
+    if (dir < 0) cap.rotation.z = Math.PI;
     cap.castShadow = false;
     g.add(cap);
   }
@@ -882,15 +892,46 @@ export function createTarpedCrate(opts: { size: number; rng: () => number }): TH
   crate.receiveShadow = true;
   g.add(crate);
 
-  // Tarp: a slightly larger, sagging box with a darker canvas material
-  const tarp = new THREE.Mesh(
-    new THREE.BoxGeometry(size * 1.04, size * 0.34, size * 0.94),
+  // Tarp: draped over the top of the crate.
+  //
+  // The authored canvas_tarp is a single panel (stitched hem + grommets around the border)
+  // rather than a tiling fabric, so it is applied as one sheet draped over the lid — a
+  // narrow box would put that border on a 0.34 m rail and repeat it absurdly. A
+  // subdivided plane sagging under its own weight reads far better and uses the artwork
+  // the way it was drawn.
+  const panelGeo = new THREE.PlaneGeometry(size * 1.12, size * 1.02, 6, 6);
+  {
+    const pos = panelGeo.attributes.position as THREE.BufferAttribute;
+    const foldFreq = 2.2 + rng() * 1.6;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i) / (size * 1.12);
+      const py = pos.getY(i) / (size * 1.02);
+      // Sag toward the middle, with a couple of diagonal folds
+      const sag = -0.055 * size * (1 - px * px) * (1 - py * py);
+      const fold = 0.012 * size * Math.sin(px * foldFreq * Math.PI) * Math.cos(py * foldFreq * 0.8 * Math.PI);
+      pos.setZ(i, sag + fold);
+    }
+    pos.needsUpdate = true;
+    panelGeo.computeVertexNormals();
+  }
+  const tarp = new THREE.Mesh(panelGeo, getMaterial('canvas_tarp'));
+  tarp.rotation.x = -Math.PI / 2;
+  tarp.position.y = size * 0.8 + 0.01;
+  tarp.rotation.z = (rng() - 0.5) * 0.06;
+  tarp.castShadow = true;
+  tarp.receiveShadow = true;
+  g.add(tarp);
+
+  // A short skirt hanging over one edge, using the same panel so the hem lines up
+  const skirt = new THREE.Mesh(
+    new THREE.PlaneGeometry(size * 1.12, size * 0.42),
     getMaterial('canvas_tarp')
   );
-  tarp.position.y = size * 0.8 - size * 0.1;
-  tarp.rotation.z = (rng() - 0.5) * 0.04;
-  tarp.castShadow = true;
-  g.add(tarp);
+  skirt.position.set(0, size * 0.62, size * 0.5);
+  skirt.rotation.x = 0.16;
+  skirt.rotation.z = (rng() - 0.5) * 0.05;
+  skirt.castShadow = true;
+  g.add(skirt);
 
   // Rope tie
   const rope = new THREE.Mesh(
@@ -1069,4 +1110,70 @@ export function createWireSpan(
   }
   const mat = new THREE.LineBasicMaterial({ color: 0x1e1e1e, transparent: true, opacity: 0.85 });
   return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat);
+}
+
+/**
+ * Large utility tarpaulin draped over stacked timber.
+ *
+ * The authored canvas_tarp is a full tarpaulin (stitched hem + brass grommets at roughly
+ * 5% of the panel). At that ratio the physical grommet diameter equals `0.049 * span`, so
+ * a 1.2 m crate cover would show 6 cm grommets — far too large. Used at 4-6 m span instead
+ * the hardware lands at 2 cm, which is correct, so the tarp goes on bulk timber stacks
+ * where it also matches the references (covered plank piles in the log yard).
+ */
+export function createTarpedStack(opts: { rng: () => number }): THREE.Group {
+  const { rng } = opts;
+  const g = new THREE.Group();
+  const span = 4.6 + rng() * 1.2;
+
+  // Stacked bundle underneath
+  const bundle = createPlankBundle({ count: 16, rng });
+  bundle.scale.set(1.7, 1, 3.4);
+  g.add(bundle);
+
+  // Draped tarp: subdivided plane sagging over the stack
+  const geo = new THREE.PlaneGeometry(span, span * 0.78, 10, 10);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i) / span;
+    const py = pos.getY(i) / (span * 0.78);
+    // Ridge along the middle so it drapes over the stack rather than lying flat
+    const ridge = 0.42 * (1 - Math.abs(px) * 2) * (1 - py * py);
+    const sag = -0.10 * (1 - px * px);
+    const fold = 0.03 * Math.sin(px * 7.3) * Math.cos(py * 5.1);
+    pos.setZ(i, ridge + sag + fold);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+
+  const tarp = new THREE.Mesh(geo, getMaterial('canvas_tarp'));
+  tarp.rotation.x = -Math.PI / 2;
+  tarp.position.y = 0.62;
+  tarp.castShadow = true;
+  tarp.receiveShadow = true;
+  g.add(tarp);
+
+  // Two hem flaps hanging over the long edges
+  for (const sz of [-1, 1]) {
+    const flap = new THREE.Mesh(new THREE.PlaneGeometry(span, 0.42), getMaterial('canvas_tarp'));
+    flap.position.set(0, 0.42, sz * (span * 0.78) / 2);
+    flap.rotation.x = sz * 0.2;
+    flap.castShadow = true;
+    g.add(flap);
+  }
+
+  // Tie-down rope from grommet to a ground stake
+  const ropeMat = plainMaterials.rope();
+  for (const sx of [-1, 1]) {
+    const rope = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.012, 0.012, 1.4, 5),
+      ropeMat
+    );
+    rope.position.set(sx * span * 0.46, 0.45, span * 0.44);
+    rope.rotation.z = sx * 0.35;
+    rope.rotation.x = -0.4;
+    g.add(rope);
+  }
+
+  return g;
 }
